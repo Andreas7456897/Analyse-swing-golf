@@ -1,6 +1,7 @@
 // Extraction de la pose image par image dans Safari, avec MediaPipe (exécuté sur l'iPhone).
 
 import { FilesetResolver, PoseLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
+import { findSwingWindow } from './core/swing-window.js';
 
 let landmarkerPromise = null;
 // En mode VIDEO, MediaPipe exige des timestamps croissants pendant toute la vie du modèle,
@@ -42,31 +43,52 @@ export function loadVideo(file) {
   });
 }
 
+async function detectAt(video, landmarker, t) {
+  await seek(video, t);
+  lastTs = Math.max(lastTs + 1, Math.round(performance.now()));
+  const lm = landmarker.detectForVideo(video, lastTs).landmarks?.[0];
+  return lm ? lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5), +(p.z ?? 0).toFixed(5), +(p.visibility ?? 1).toFixed(3)]) : null;
+}
+
 /**
  * Analyse la vidéo à pas fixe (60 i/s par défaut, au plus maxFrames images).
- * onProgress(fraction). Retourne { frames, fps, width, height, duration }.
+ * Vidéo longue (ralenti iPhone…) : un premier passage rapide repère le swing,
+ * puis seule cette zone est analysée finement.
+ * onProgress(fraction). Retourne { frames, fps, width, height, duration, times, window }.
  */
-export async function extractPoses(video, { targetFps = 60, maxFrames = 720, onProgress = () => {} } = {}) {
+export async function extractPoses(video, { targetFps = 60, maxFrames = 720, speed = 1, onProgress = () => {} } = {}) {
+  const k = Math.max(1, speed || 1); // ralenti déclaré : un swing dure k fois plus longtemps dans la vidéo
   const landmarker = await loadLandmarker();
   const duration = video.duration;
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Durée de vidéo inconnue.');
-  if (duration > 20) throw new Error('Vidéo trop longue : coupe-la autour du swing (moins de 20 s) dans Photos.');
-  const n = Math.min(maxFrames, Math.max(2, Math.floor(duration * targetFps)));
-  const dt = duration / n;
-  const frames = [];
+  if (duration > 180) throw new Error('Vidéo trop longue (plus de 3 min) : coupe-la autour du swing dans Photos.');
+  let t0 = 0, t1 = duration, share = 0;
+  if (duration > 12 * k) {
+    const nc = Math.min(240, Math.ceil(duration * 5)); // ~5 images/s
+    const times = [], frames = [];
+    for (let i = 0; i < nc; i++) {
+      const t = Math.min(duration - 0.001, ((i + 0.5) * duration) / nc);
+      times.push(t); frames.push(await detectAt(video, landmarker, t));
+      if (i % 4 === 0) onProgress((0.25 * (i + 1)) / nc);
+    }
+    if (frames.filter(Boolean).length < 5) throw new Error('Golfeur introuvable dans la vidéo : vérifie que tout ton corps est visible.');
+    [t0, t1] = findSwingWindow(times, frames, { margin: 1.5 * k, minSpan: 4 * k, maxSpan: Math.max(24, 5 * k) });
+    share = 0.25;
+  }
+  const span = t1 - t0;
+  const n = Math.min(maxFrames, Math.max(2, Math.floor(span * targetFps)));
+  const dt = span / n;
+  const frames = [], times = [];
   let missing = 0;
   for (let i = 0; i < n; i++) {
-    const t = Math.min(duration - 0.001, i * dt + dt / 2);
-    await seek(video, t);
-    lastTs = Math.max(lastTs + 1, Math.round(performance.now()));
-    const r = landmarker.detectForVideo(video, lastTs);
-    const lm = r.landmarks?.[0];
-    if (lm) frames.push(lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5), +(p.z ?? 0).toFixed(5), +(p.visibility ?? 1).toFixed(3)]));
-    else { frames.push(null); missing++; }
-    if (i % 4 === 0) onProgress((i + 1) / n);
+    const t = Math.min(duration - 0.001, t0 + i * dt + dt / 2);
+    const f = await detectAt(video, landmarker, t);
+    frames.push(f); times.push(t);
+    if (!f) missing++;
+    if (i % 4 === 0) onProgress(share + ((1 - share) * (i + 1)) / n);
   }
   onProgress(1);
-  return { frames, fps: 1 / dt, width: video.videoWidth, height: video.videoHeight, duration, times: frames.map((_, i) => i * dt + dt / 2), missing };
+  return { frames, fps: 1 / dt, width: video.videoWidth, height: video.videoHeight, duration, times, window: [t0, t1], missing };
 }
 
 /** Petite vignette JPEG (data URL) d'une image de la vidéo. */

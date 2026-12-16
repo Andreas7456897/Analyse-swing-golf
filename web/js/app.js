@@ -22,6 +22,13 @@ const VIEW_HELP = {
   face: 'Caméra en face de toi, comme si elle te regardait.',
   dtl: 'Caméra derrière toi, dans l’axe de la cible (on voit la balle partir au loin).',
 };
+const SPEEDS = [[1, 'Normale'], [4, 'Ralenti ×4'], [8, 'Ralenti ×8']];
+const SPEED_HELP = {
+  1: 'Vidéo filmée en mode Vidéo classique.',
+  4: 'Ralenti iPhone à 120 i/s. Le tempo est remis à la vitesse réelle.',
+  8: 'Ralenti iPhone à 240 i/s (souvent le réglage par défaut : Réglages > Appareil photo > Enregistrer au ralenti). Le tempo est remis à la vitesse réelle.',
+};
+const speedButtons = (cur) => SPEEDS.map(([v, l]) => `<button data-speed="${v}" aria-pressed="${v === cur}">${l}</button>`).join('');
 const STATUS_SHORT = { ok: 'Dans la plage', warn: 'Un peu hors plage', bad: 'Hors plage', none: 'Pas de repère', low: 'Peu fiable' };
 const STATUS_LABEL = { ok: 'Dans la plage', warn: 'Un peu hors plage', bad: 'Hors plage', none: 'Pas encore de référence', low: 'Mesure peu fiable (point caché)' };
 
@@ -95,11 +102,11 @@ function itemHtml(a) {
 
 // ---------------------------------------------------------------- nouveau swing
 async function newSwing() {
-  draft ||= { club: await store.getSetting('lastClub', 'fer7'), view: await store.getSetting('lastView', 'auto'), trackman: {} };
+  draft ||= { club: await store.getSetting('lastClub', 'fer7'), view: await store.getSetting('lastView', 'auto'), speed: await store.getSetting('lastSpeed', 1), trackman: {} };
   loadLandmarker().catch(() => {}); // on précharge le modèle pendant que l'utilisateur choisit
   $app.innerHTML = `
     <h1>Nouveau swing</h1>
-    <p class="muted">Trois choix, puis l'analyse se lance.</p>
+    <p class="muted">Quatre choix, puis l'analyse se lance.</p>
     <label class="label" for="file"><span class="step-n">1</span>Ta vidéo</label>
     <div class="picker${draft.file ? ' has-file' : ''}" id="picker">
       ${draft.file ? `<video id="preview" muted playsinline autoplay loop aria-hidden="true"></video>
@@ -108,7 +115,7 @@ async function newSwing() {
         <strong>Choisir une vidéo</strong><span class="small muted">Dans Photos, ou filmer maintenant</span>`}
       <input id="file" type="file" accept="video/*" aria-label="${draft.file ? 'Changer de vidéo' : 'Choisir une vidéo'}">
     </div>
-    ${draft.file ? '' : '<p class="small muted hint">Astuce : coupe la vidéo autour du swing dans Photos (2 à 6 secondes). <a href="#/guide">Comment bien filmer</a></p>'}
+    ${draft.file ? '' : '<p class="small muted hint">Astuce : une vidéo courte autour du swing s’analyse plus vite. Au ralenti, pas besoin de couper. <a href="#/guide">Comment bien filmer</a></p>'}
     <span class="label" id="club-l"><span class="step-n">2</span>Club utilisé</span>
     <div class="chips wrap" role="group" aria-labelledby="club-l">${CLUBS.map((c) => `<button class="chip" data-club="${c.id}" aria-pressed="${c.id === draft.club}">${c.label}</button>`).join('')}</div>
     <span class="label" id="view-l"><span class="step-n">3</span>Angle de la caméra</span>
@@ -116,6 +123,9 @@ async function newSwing() {
       ${[['auto', 'Auto'], ['face', 'De face'], ['dtl', 'De derrière']].map(([v, l]) => `<button data-view="${v}" aria-pressed="${v === draft.view}">${l}</button>`).join('')}
     </div>
     <p class="small muted hint" id="viewhelp">${VIEW_HELP[draft.view]}</p>
+    <span class="label" id="speed-l"><span class="step-n">4</span>Vitesse de la vidéo</span>
+    <div class="segmented" role="group" aria-labelledby="speed-l">${speedButtons(draft.speed)}</div>
+    <p class="small muted hint" id="speedhelp">${SPEED_HELP[draft.speed]}</p>
     <details class="card" ${Object.keys(draft.trackman).length ? 'open' : ''}>
       <summary>Données Trackman <span class="muted small">(facultatif)</span></summary>
       <p class="muted small" style="margin-top:8px">Si tu as tapé ce coup sur un Trackman, ajoute une capture d'écran : l'app lit les chiffres, puis tu peux les corriger. Le feedback tiendra compte du vol de balle.</p>
@@ -134,6 +144,10 @@ async function newSwing() {
   $app.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
     draft.view = b.dataset.view; $app.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-pressed', x === b));
     document.getElementById('viewhelp').textContent = VIEW_HELP[draft.view];
+  });
+  $app.querySelectorAll('[data-speed]').forEach((b) => b.onclick = () => {
+    draft.speed = Number(b.dataset.speed); $app.querySelectorAll('[data-speed]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    document.getElementById('speedhelp').textContent = SPEED_HELP[draft.speed];
   });
   bindTmFields(draft.trackman);
   document.getElementById('tmfile').onchange = async (e) => {
@@ -193,22 +207,22 @@ async function analyzing() {
     setStep(0); setPct(2);
     const [video] = await Promise.all([loadVideo(draft.file), loadLandmarker()]);
     setStep(1); setPct(8);
-    const pose = await extractPoses(video, { onProgress: (f) => setPct(8 + f * 82) });
+    const pose = await extractPoses(video, { speed: draft.speed, onProgress: (f) => setPct(8 + f * 82) });
     setStep(2); setPct(92);
     const [refs, leftHanded, history, eventModel] = await Promise.all([refsPromise, store.getSetting('leftHanded', false), store.listAnalyses(), modelPromise]);
     const tm = Object.keys(draft.trackman).length ? { ...draft.trackman } : null;
-    const r = analyzeSwing({ ...pose, view: draft.view, club: draft.club, leftHanded, trackman: tm, refs, history, eventModel });
+    const r = analyzeSwing({ ...pose, speed: draft.speed, view: draft.view, club: draft.club, leftHanded, trackman: tm, refs, history, eventModel });
     const id = `${Date.now().toString(36)}`;
     const thumb = await thumbnail(video, pose.times[r.events.impact]);
     const a = {
-      id, date: new Date().toISOString(), club: draft.club, view: r.view, viewChoice: draft.view, leftHanded, good: false,
+      id, date: new Date().toISOString(), club: draft.club, view: r.view, viewChoice: draft.view, speed: draft.speed, leftHanded, good: false,
       events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings,
       trackman: tm, pose: { frames: pose.frames, times: pose.times, fps: pose.fps, width: pose.width, height: pose.height }, thumb,
     };
     await store.saveAnalysis(a);
     await store.saveVideo(id, draft.file);
     if (draft.trackmanFile) await store.saveVideo(`${id}_tm`, draft.trackmanFile);
-    await store.setSetting('lastClub', draft.club); await store.setSetting('lastView', draft.view);
+    await store.setSetting('lastClub', draft.club); await store.setSetting('lastView', draft.view); await store.setSetting('lastSpeed', draft.speed);
     store.requestPersistence();
     setPct(100);
     draft = null;
@@ -379,11 +393,13 @@ function moreHtml(a) {
       <p class="small muted" id="drivest" role="status" style="margin-top:6px"></p>
     </div>
     <details class="card"><summary>Corriger l'analyse</summary>
-      <p class="small muted" style="margin-top:8px">Mauvais club, mauvais angle ou chiffres Trackman à ajouter ? Corrige ici, puis recalcule : la vidéo n'est pas réanalysée, c'est instantané.</p>
+      <p class="small muted" style="margin-top:8px">Mauvais club, angle, vitesse ou chiffres Trackman à ajouter ? Corrige ici, puis recalcule : la vidéo n'est pas réanalysée, c'est instantané.</p>
       <span class="label" id="eclub-l" style="margin-top:4px">Club</span>
       <div class="chips wrap" role="group" aria-labelledby="eclub-l">${CLUBS.map((c) => `<button class="chip" data-club="${c.id}" aria-pressed="${c.id === a.club}">${c.label}</button>`).join('')}</div>
       <span class="label" id="eview-l">Angle de la caméra</span>
       <div class="segmented" role="group" aria-labelledby="eview-l">${['face', 'dtl'].map((v) => `<button data-view="${v}" aria-pressed="${v === a.view}">${VIEW_LABEL[v]}</button>`).join('')}</div>
+      <span class="label" id="espeed-l">Vitesse de la vidéo</span>
+      <div class="segmented" role="group" aria-labelledby="espeed-l">${speedButtons(a.speed || 1)}</div>
       <span class="label">Trackman</span>
       <div class="grid2">${tmFields(a.trackman || {})}</div>
       <button class="btn" id="recompute" style="margin-top:14px">Recalculer</button>
@@ -392,15 +408,16 @@ function moreHtml(a) {
 }
 
 function bindMore(a, blob) {
-  const edit = { club: a.club, view: a.view, trackman: { ...(a.trackman || {}) } };
+  const edit = { club: a.club, view: a.view, speed: a.speed || 1, trackman: { ...(a.trackman || {}) } };
   bindTmFields(edit.trackman);
   $app.querySelectorAll('#panel [data-club]').forEach((b) => b.onclick = () => { edit.club = b.dataset.club; $app.querySelectorAll('#panel [data-club]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
   $app.querySelectorAll('#panel [data-view]').forEach((b) => b.onclick = () => { edit.view = b.dataset.view; $app.querySelectorAll('#panel [data-view]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
+  $app.querySelectorAll('#panel [data-speed]').forEach((b) => b.onclick = () => { edit.speed = Number(b.dataset.speed); $app.querySelectorAll('#panel [data-speed]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
   document.getElementById('recompute').onclick = async () => {
     const [refs, history, eventModel] = await Promise.all([refsPromise, store.listAnalyses(), modelPromise]);
     const tm = Object.keys(edit.trackman).length ? edit.trackman : null;
-    const r = analyzeSwing({ ...a.pose, view: edit.view, club: edit.club, leftHanded: a.leftHanded, trackman: tm, refs, history: history.filter((h) => h.id !== a.id), eventModel });
-    Object.assign(a, { club: edit.club, view: r.view, trackman: tm, events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings });
+    const r = analyzeSwing({ ...a.pose, speed: edit.speed, view: edit.view, club: edit.club, leftHanded: a.leftHanded, trackman: tm, refs, history: history.filter((h) => h.id !== a.id), eventModel });
+    Object.assign(a, { club: edit.club, speed: edit.speed, view: r.view, trackman: tm, events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings });
     await store.saveAnalysis(a);
     sessionStorage.setItem('tab', 'coach');
     toast('Analyse recalculée'); render();
@@ -545,7 +562,7 @@ function guide() {
   $app.innerHTML = `
     <h1>Bien filmer son swing</h1>
     <div class="card"><h3>Réglages iPhone</h3><ul>
-      <li>Mode Vidéo normal (60 i/s si possible). Le ralenti marche aussi, mais il peut fausser le tempo.</li>
+      <li>Mode Vidéo normal (60 i/s si possible) ou Ralenti. Au ralenti, indique ×4 (120 i/s) ou ×8 (240 i/s) au moment de l’analyse pour garder un tempo juste.</li>
       <li>Objectif 1x, jamais 0,5x (il déforme les angles).</li>
       <li>Bonne lumière, pour limiter le flou.</li>
       <li>Coupe la vidéo autour du swing dans Photos (2 à 6 s idéalement).</li></ul></div>

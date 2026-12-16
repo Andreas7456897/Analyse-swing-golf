@@ -1,7 +1,7 @@
 // Test de bout en bout dans Chrome headless : envoi d'une vidéo -> écran résultat.
-// Usage : node tests/e2e.mjs <url> <video> <dossier captures>
+// Usage : node tests/e2e.mjs <url> <video> <dossier captures> [facteur de ralenti 1|4|8]
 import { chromium } from 'playwright-core';
-const [url, video, out] = process.argv.slice(2);
+const [url, video, out, speed = '1'] = process.argv.slice(2);
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 const errors = [];
@@ -13,6 +13,7 @@ await page.goto(url + '#/new');
 await page.screenshot({ path: `${out}/2a-nouveau-vide.png` });
 await page.setInputFiles('#file', video);
 await page.click('[data-club="driver"]');
+await page.click(`[data-speed="${speed}"]`);
 await page.screenshot({ path: `${out}/2-nouveau.png`, fullPage: true });
 await page.click('#go');
 await page.waitForTimeout(4000);

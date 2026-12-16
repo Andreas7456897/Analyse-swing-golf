@@ -90,3 +90,27 @@ test('timestamps : deux analyses de suite donnent le même résultat', () => {
   const b = analyzeSwing({ ...pose, club: 'driver', refs, view: 'dtl' });
   assert.deepEqual(a.events, b.events);
 });
+
+test('ralenti déclaré : la cadence réelle est corrigée et le tempo revient', () => {
+  const r = analyzeSwing({ ...pose, speed: 2, club: 'driver', refs, view: 'auto' });
+  assert.equal(r.speed, 2);
+  assert.equal(r.slowMotion, false);
+  assert.ok(r.metrics.some((m) => m.id === 'tempo'));
+  assert.ok(r.events.top >= 112 && r.events.top <= 120, `sommet ${r.events.top}`);
+  assert.ok(r.events.impact >= 135 && r.events.impact <= 143, `impact ${r.events.impact}`);
+});
+
+test('vidéo longue : la fenêtre du swing est retrouvée', async () => {
+  const { findSwingWindow } = await import('../web/js/core/swing-window.js');
+  // Clip de test sous-échantillonné à ~5 i/s, précédé de 10 s et suivi de 8 s d'attente.
+  const step = Math.round(pose.fps / 5);
+  const idleA = pose.frames.find(Boolean), idleB = [...pose.frames].reverse().find(Boolean);
+  const frames = [], times = [];
+  for (let i = 0; i < 50; i++) { frames.push(idleA); times.push(i * 0.2); }
+  for (let i = 0; i < pose.frames.length; i += step) { frames.push(pose.frames[i]); times.push(10 + i / pose.fps); }
+  const tEnd = times.at(-1);
+  for (let i = 1; i <= 40; i++) { frames.push(idleB); times.push(tEnd + i * 0.2); }
+  const [t0, t1] = findSwingWindow(times, frames);
+  assert.ok(t0 <= 10 + 60 / pose.fps && t1 >= 10 + 180 / pose.fps, `fenêtre ${t0.toFixed(1)}–${t1.toFixed(1)}`);
+  assert.ok(t1 - t0 < 20);
+});

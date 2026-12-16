@@ -30,10 +30,14 @@ export function measure(frames, ev, fps, view) {
 }
 
 /**
- * input : { frames, width, height, fps, view?: 'face'|'dtl'|'auto', club, leftHanded, trackman, refs, history, eventModel }
+ * input : { frames, width, height, fps, speed?, view?: 'face'|'dtl'|'auto', club, leftHanded, trackman, refs, history, eventModel }
+ * speed : facteur de ralenti déclaré (1 = vitesse réelle, 4 = 120 i/s, 8 = 240 i/s).
+ * Les images sont échantillonnées en temps vidéo : en temps réel, la cadence vaut fps × speed.
  */
 export function analyzeSwing(input) {
-  const { width, height, fps, club = 'fer7', leftHanded = false, trackman = null, refs = null, history = [] } = input;
+  const speed = [1, 2, 4, 8].includes(Number(input.speed)) ? Number(input.speed) : 1;
+  const fps = input.fps * speed;
+  const { width, height, club = 'fer7', leftHanded = false, trackman = null, refs = null, history = [] } = input;
   const prepared = prepareFrames(input.frames, width, height, { mirror: leftHanded, smoothWin: Math.max(1, Math.round(fps / 60)) });
   const events = detectEvents(prepared, fps, input.eventModel || null);
   const guessed = guessView(prepared, events.frames);
@@ -60,7 +64,7 @@ export function analyzeSwing(input) {
     feedback = coach(compared, { view, clubGroup, trackman, leftHanded });
   }
   return {
-    view, viewGuess: guessed, club, leftHanded, fps,
+    view, viewGuess: guessed, club, leftHanded, fps, speed,
     events: events.frames, eventConfidence: events.confidence, eventMethod: events.method, slowMotion: Boolean(events.slowMotion),
     metrics: compared, feedback, warnings, personalN: personal ? Object.values(personal)[0]?.n : 0,
   };

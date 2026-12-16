@@ -58,7 +58,7 @@ function plausibility(ev, fps) {
   if (down < 0.12 || down > 0.8) { confidence -= 0.3; warnings.push(`Descente inhabituelle (${down.toFixed(2)} s).`); }
   // Une descente de pro dure 0,25–0,35 s ; au-delà de 0,5 s, la vidéo est très probablement ralentie.
   const slowMotion = down > 0.5;
-  if (slowMotion) warnings.push('Vidéo ralentie probable : le tempo et les durées ne sont pas fiables, ils ne sont pas utilisés.');
+  if (slowMotion) warnings.push('Vidéo ralentie probable : le tempo n’est pas utilisé. Si tu as filmé au ralenti, choisis « Ralenti ×4 » ou « ×8 » (Corriger l’analyse) pour le retrouver.');
   return { confidence: Math.max(0, confidence), warnings, slowMotion };
 }
 
