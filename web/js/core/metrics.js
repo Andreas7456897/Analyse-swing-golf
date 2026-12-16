@@ -40,8 +40,8 @@ export function computeMetrics(frames, ev, fps, view) {
   const add = (m) => out.push({ decimals: 0, ...m });
   // Confiance d'une mesure = visibilité moyenne la plus faible parmi les points utilisés.
   const cf = (phases, ids) => Math.min(...phases.map((ph) => vis(frames[ev[ph]], ids)));
-  const ARM_L = [LM.lShoulder, LM.lElbow, LM.lWrist], ARM_R = [LM.rShoulder, LM.rElbow, LM.rWrist];
-  const LEG_L = [LM.lHip, LM.lKnee, LM.lAnkle], LEG_R = [LM.rHip, LM.rKnee, LM.rAnkle];
+  const ARM_L = [LM.lShoulder, LM.lElbow, LM.lWrist];
+  const LEG_R = [LM.rHip, LM.rKnee, LM.rAnkle];
   const TORSO = [LM.lShoulder, LM.rShoulder, LM.lHip, LM.rHip];
 
   add({ id: 'tempo', phase: 'top', label: 'Tempo (backswing / descente)', unit: ':1', decimals: 1,
@@ -92,29 +92,37 @@ export function computeMetrics(frames, ev, fps, view) {
     const bdir = Math.sign(a.hands.x - a.hip.x) || 1;
     const bend = (p) => Math.abs(tiltFromVertical(p.hip, p.sh));
     const toBall = (p, q) => ((p.x - q.x) * bdir) / torso;
-    const imp = at('impact'), top = at('top'), mb = at('midback'), md = at('middown');
+    const imp = at('impact'), top = at('top');
     const bodyH = Math.abs(mid(a.la, a.ra).y - a.head.y) || 1;
 
     add({ id: 'spine_angle_address', phase: 'address', label: 'Angle de colonne (penché en avant)', unit: '°',
-      value: bend(a), ref: 'SPINE-ANGLE', conf: cf(['address'], TORSO) });
+      value: bend(a), conf: cf(['address'], TORSO),
+      help: 'Dépend de la hauteur et de la position de la caméra : compare-le surtout à tes propres swings.' });
     add({ id: 'trail_knee_address', phase: 'address', label: 'Flexion genou arrière à l’adresse', unit: '°',
       value: jointAngle(a.rh, a.rk, a.ra), ref: 'LOWER-ANGLE', conf: cf(['address'], LEG_R) });
     add({ id: 'head_height_top', phase: 'top', label: 'Hauteur de tête au sommet (vs adresse)', unit: '% taille', decimals: 1,
       value: ((a.head.y - top.head.y) / bodyH) * 100, help: 'Négatif = la tête descend.' });
-    add({ id: 'trail_arm_top', phase: 'top', label: 'Bras arrière (coude) au sommet', unit: '°',
-      value: jointAngle(top.rs, top.re, top.rw), ref: 'RIGHT-ARM-ANGLE', conf: cf(['top'], ARM_R) });
+    // Chemin des mains comparé à la même hauteur (mi-chemin entre l'adresse et le sommet),
+    // à la montée puis à la descente : on évite ainsi le biais du plan incliné.
+    const handsAt = (i) => P(frames[i]).hands;
+    const yMid = (a.hands.y + top.hands.y) / 2;
+    const closest = (from, to) => {
+      let best = from;
+      for (let i = from; i <= to; i++) if (Math.abs(handsAt(i).y - yMid) < Math.abs(handsAt(best).y - yMid)) best = i;
+      return best;
+    };
+    const iUp = closest(ev.address, ev.top), iDown = closest(ev.top, ev.impact);
     add({ id: 'hand_path_downswing', phase: 'middown', label: 'Mains vers la balle en descente (vs montée)', unit: '% tronc',
-      value: toBall(md.hands, mb.hands) * 100,
+      value: toBall(handsAt(iDown), handsAt(iUp)) * 100,
       help: 'Positif = les mains descendent plus loin du corps qu’à la montée : tendance over-the-top.' });
     add({ id: 'spine_angle_change_impact', phase: 'impact', label: 'Variation de l’angle de colonne à l’impact', unit: '°',
-      value: bend(imp) - bend(a), ref: 'SPINE-ANGLE-CHANGE',
+      value: bend(imp) - bend(a),
       help: 'Négatif = le buste se redresse (perte de posture).' });
     add({ id: 'hip_toward_ball_impact', phase: 'impact', label: 'Hanches vers la balle à l’impact', unit: '% tronc',
-      value: toBall(imp.hip, a.hip) * 100, help: 'Positif = le bassin avance vers la balle (early extension).' });
+      value: toBall(imp.rh, a.rh) * 100, conf: cf(['address', 'impact'], [LM.rHip]),
+      help: 'Hanche arrière (côté caméra). Positif = le bassin avance vers la balle (early extension).' });
     add({ id: 'head_height_impact', phase: 'impact', label: 'Hauteur de tête à l’impact (vs adresse)', unit: '% taille', decimals: 1,
       value: ((a.head.y - imp.head.y) / bodyH) * 100 });
-    add({ id: 'lead_knee_impact', phase: 'impact', label: 'Jambe avant à l’impact', unit: '°',
-      value: jointAngle(imp.lh, imp.lk, imp.la), ref: 'LEFT-LEG-ANGLE', conf: cf(['impact'], LEG_L) });
   }
   for (const m of out) {
     m.view = view;

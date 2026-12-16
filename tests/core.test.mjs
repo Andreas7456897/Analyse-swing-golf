@@ -34,7 +34,10 @@ test('phases détectées dans l’ordre et proches du visuel (swing GolfDB de te
 test('analyse complète : vue devinée, mesures, feedback', () => {
   const r = analyzeSwing({ ...pose, club: 'driver', refs, view: 'auto' });
   assert.equal(r.view, 'dtl');
-  assert.ok(r.metrics.length >= 8);
+  assert.ok(r.metrics.length >= 5);
+  // Descente de 0,7 s sur ce clip : vidéo ralentie, donc tempo et durées retirés.
+  assert.equal(r.slowMotion, true);
+  assert.ok(!r.metrics.some((m) => m.id === 'tempo'));
   assert.ok(r.metrics.every((m) => Number.isFinite(m.value)));
   assert.ok(r.feedback.priorities.length <= 3);
   assert.ok(reportText({ ...r, date: new Date().toISOString(), good: false, trackman: null }).includes('Mesures'));
@@ -68,4 +71,22 @@ test('le coach utilise Trackman pour confirmer un chemin extérieur-intérieur',
   const f = coach(metrics, { view: 'dtl', clubGroup: 'fers', trackman: { clubPath: -5, faceAngle: -1 } });
   assert.equal(f.priorities[0].id, 'ott');
   assert.ok(f.notes.some((n) => n.includes('chemin')));
+});
+
+test('sans fichier de références, l’analyse ne plante pas', () => {
+  const r = analyzeSwing({ ...pose, club: 'fer7', refs: null, view: 'face' });
+  assert.ok(Array.isArray(r.feedback.priorities));
+});
+
+test('vidéo qui commence en plein swing : pas de conseil inventé', () => {
+  const cut = { ...pose, frames: pose.frames.slice(100) };
+  const r = analyzeSwing({ ...cut, club: 'driver', refs, view: 'dtl' });
+  assert.ok(r.eventConfidence < 0.5 || r.warnings.length > 0);
+  if (r.eventConfidence < 0.5) assert.equal(r.feedback.priorities.length, 0);
+});
+
+test('timestamps : deux analyses de suite donnent le même résultat', () => {
+  const a = analyzeSwing({ ...pose, club: 'driver', refs, view: 'dtl' });
+  const b = analyzeSwing({ ...pose, club: 'driver', refs, view: 'dtl' });
+  assert.deepEqual(a.events, b.events);
 });

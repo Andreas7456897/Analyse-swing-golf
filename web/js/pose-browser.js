@@ -3,6 +3,9 @@
 import { FilesetResolver, PoseLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
 
 let landmarkerPromise = null;
+// En mode VIDEO, MediaPipe exige des timestamps croissants pendant toute la vie du modèle,
+// y compris d'une vidéo à l'autre : on utilise donc une horloge propre, toujours croissante.
+let lastTs = 0;
 
 async function create(delegate) {
   const files = await FilesetResolver.forVisionTasks(new URL('../vendor/mediapipe/wasm', import.meta.url).href);
@@ -55,7 +58,8 @@ export async function extractPoses(video, { targetFps = 60, maxFrames = 720, onP
   for (let i = 0; i < n; i++) {
     const t = Math.min(duration - 0.001, i * dt + dt / 2);
     await seek(video, t);
-    const r = landmarker.detectForVideo(video, Math.round(t * 1000) + 1);
+    lastTs = Math.max(lastTs + 1, Math.round(performance.now()));
+    const r = landmarker.detectForVideo(video, lastTs);
     const lm = r.landmarks?.[0];
     if (lm) frames.push(lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5), +(p.z ?? 0).toFixed(5), +(p.visibility ?? 1).toFixed(3)]));
     else { frames.push(null); missing++; }

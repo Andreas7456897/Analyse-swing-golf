@@ -32,7 +32,7 @@ export function findReference(refs, metric, clubId) {
   const r = refs.metrics[`${metric.view}:${metric.id}:${g}`];
   if (!r) return null;
   const note = g !== group ? ` (pas de données ${group} : on utilise ${g})` : '';
-  return { ...r, source: `CaddieSet, coups droits (${g}), n = ${r.n}${note}` };
+  return { ...r, source: `CaddieSet, coups droits de ${r.golfers ?? 8} golfeurs (${g}, ${r.n} coups)${note}` };
 }
 
 /**

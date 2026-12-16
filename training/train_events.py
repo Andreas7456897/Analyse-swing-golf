@@ -135,11 +135,14 @@ def main():
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--tol", type=int, default=2)
     ap.add_argument("--test-split", type=int, default=1)
+    ap.add_argument("--val-split", type=int, default=2)
     a = ap.parse_args()
     data = load(a.poses)
-    train = [d for d in data if d["split"] != a.test_split] or data
+    # Test (split 1) jamais regardé pendant l'entraînement ; suivi sur un split de validation.
+    train = [d for d in data if d["split"] not in (a.test_split, a.val_split)] or data
+    val = [d for d in data if d["split"] == a.val_split] or train
     test = [d for d in data if d["split"] == a.test_split] or data
-    print(f"{len(train)} swings d'entraînement, {len(test)} de test")
+    print(f"{len(train)} swings d'entraînement, {len(val)} de validation, {len(test)} de test")
     allx = np.vstack([d["x"] for d in train])
     mean, std = allx.mean(0), allx.std(0) + 1e-6
     torch.manual_seed(0)
@@ -156,7 +159,7 @@ def main():
             loss = lossf(net(x)[0].T, torch.from_numpy(d["y"]))
             opt.zero_grad(); loss.backward(); opt.step(); tot += loss.item()
         if ep % 5 == 4 or ep == a.epochs - 1:
-            print(f"époque {ep + 1} : perte {tot / len(train):.3f}, PCE test {evaluate(net, test, mean, std, a.tol):.1%}")
+            print(f"époque {ep + 1} : perte {tot / len(train):.3f}, PCE validation {evaluate(net, val, mean, std, a.tol):.1%}")
     export(net, mean, std, evaluate(net, test, mean, std, a.tol), len(train), a.tol)
 
 
@@ -174,10 +177,15 @@ def export(net, mean, std, pce, n_train, tol):
     layers = []
     for l in net.layers:
         layers.append({"w": l.weight.detach().numpy().round(5).tolist(), "b": l.bias.detach().numpy().round(5).tolist(), "dil": l.dilation[0]})
-    model = {"version": 1, "mean": mean.round(5).tolist(), "std": std.round(5).tolist(), "layers": layers,
+    model = {"version": 1, "fps": 30, "mean": mean.round(5).tolist(), "std": std.round(5).tolist(), "layers": layers,
              "trained_on": f"GolfDB, {n_train} swings", "pce_test": round(float(pce), 4), "tolerance_frames": tol}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(model, open(OUT, "w"))
+    # Signale à l'app qu'un modèle est disponible (elle ne le cherche pas sinon).
+    ref_path = os.path.join(os.path.dirname(HERE), "web", "data", "references.json")
+    ref = json.load(open(ref_path))
+    ref["event_model"] = {"path": "models/events.json", "pce_test": model["pce_test"]}
+    json.dump(ref, open(ref_path, "w"), indent=1, ensure_ascii=False)
     print(f"Modèle exporté : {OUT} (PCE test {pce:.1%})")
 
 

@@ -16,7 +16,9 @@ export class AnnotatedPlayer {
     this.raf = null;
     this.onFrame = null;
     const resize = () => {
-      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      // Au plus 1080 px sur le grand côté : assez net, et l'export vidéo reste léger.
+      const k = Math.min(1, 1080 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.round(video.videoWidth * k); canvas.height = Math.round(video.videoHeight * k);
       this.draw();
     };
     if (video.readyState >= 1) resize(); else video.addEventListener('loadedmetadata', resize, { once: true });

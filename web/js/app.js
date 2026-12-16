@@ -9,8 +9,12 @@ import { reportText, sheetRow } from './core/report.js';
 import { loadVideo, extractPoses, thumbnail, loadLandmarker } from './pose-browser.js';
 import { AnnotatedPlayer } from './overlay.js';
 import * as store from './store.js';
+import * as drive from './drive.js';
 
 const $app = document.getElementById('app');
+const safeThumb = (t) => (typeof t === 'string' && t.startsWith('data:image/') ? esc(t) : '');
+const STATUSES = ['ok', 'warn', 'bad', 'none', 'low'];
+const st = (x) => (STATUSES.includes(x) ? x : 'none');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const VIEW_LABEL = { face: 'De face', dtl: 'De derrière' };
 const VIEW_HELP = {
@@ -22,7 +26,8 @@ const STATUS_SHORT = { ok: 'Dans la plage', warn: 'Un peu hors plage', bad: 'Hor
 const STATUS_LABEL = { ok: 'Dans la plage', warn: 'Un peu hors plage', bad: 'Hors plage', none: 'Pas encore de référence', low: 'Mesure peu fiable (point caché)' };
 
 let refsPromise = fetch(new URL('../data/references.json', import.meta.url)).then((r) => r.json()).catch(() => null);
-const modelPromise = fetch(new URL('../models/events.json', import.meta.url)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// Le modèle de phases n'est chargé que si l'entraînement l'a déclaré dans references.json.
+const modelPromise = refsPromise.then((refs) => (refs?.event_model?.path ? fetch(new URL(`../${refs.event_model.path}`, import.meta.url)).then((r) => (r.ok ? r.json() : null)) : null)).catch(() => null);
 let draft = null; // swing en préparation
 let player = null; // lecteur de l'écran résultat
 
@@ -82,7 +87,7 @@ function itemHtml(a) {
   const d = new Date(a.date);
   const p = a.feedback.priorities[0];
   return `<a class="item" href="#/result/${a.id}">
-    <img src="${a.thumb || ''}" alt="">
+    <img src="${safeThumb(a.thumb)}" alt="">
     <div class="item-body"><div class="t">${esc(clubById(a.club).label)} · ${VIEW_LABEL[a.view]}</div>
     <div class="s">${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} · ${p ? esc(p.title) : 'Aucun défaut majeur'}</div></div>
     ${a.good ? '<span class="star" role="img" aria-label="Bon coup">★</span>' : ''}<span class="chev" aria-hidden="true">›</span></a>`;
@@ -237,7 +242,7 @@ async function result(id) {
       <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position dans la vidéo">
       <button id="speed" class="speed" aria-label="Vitesse de lecture : ralenti">×¼</button>
     </div>
-    <div class="phases" role="group" aria-label="Aller à une phase du swing">${PHASES.map((p) => `<button data-ph="${p.id}" class="has-${worstByPhase[p.id] || 'none'}" aria-pressed="false" aria-label="${p.label}${worstByPhase[p.id] ? ` : ${PHASE_STATUS[worstByPhase[p.id]]}` : ''}"><span class="dot" aria-hidden="true"></span>${p.label}</button>`).join('')}</div>
+    <div class="phases" role="group" aria-label="Aller à une phase du swing">${PHASES.map((p) => `<button data-ph="${p.id}" class="has-${st(worstByPhase[p.id])}" aria-pressed="false" aria-label="${p.label}${worstByPhase[p.id] ? ` : ${PHASE_STATUS[worstByPhase[p.id]]}` : ''}"><span class="dot" aria-hidden="true"></span>${p.label}</button>`).join('')}</div>
     <p class="legend small muted" aria-hidden="true"><span class="dot bad"></span>à corriger <span class="dot warn"></span>à surveiller <span class="dot ok"></span>bien</p>
     <div class="tabs"><div class="segmented" role="tablist" aria-label="Détail de l'analyse">
       ${[['coach', 'Coach'], ['metrics', 'Mesures'], ['more', 'Plus']].map(([k, l]) => `<button role="tab" data-tab="${k}" aria-controls="panel" aria-selected="${k === tab}" aria-pressed="${k === tab}">${l}</button>`).join('')}
@@ -351,8 +356,8 @@ function metricsHtml(a) {
       }
       const unit = m.unit === ':1' ? '' : ` ${esc(m.unit)}`;
       return `<div class="metric">
-        <span class="m-label">${esc(m.label)}</span><span class="val">${fmt(m)}</span>${bar}
-        <span class="sub"><span class="st-t ${m.status}"><span class="st ${m.status}" aria-hidden="true"></span>${STATUS_SHORT[m.status] || ''}</span>${r ? ` · Repère : ${r.p10.toFixed(m.decimals)} à ${r.p90.toFixed(m.decimals)}${unit}` : ''}${m.personal ? ` · Ton habitude : ${m.personal.p50.toFixed(m.decimals)}` : ''}</span>
+        <span class="m-label">${esc(m.label)}</span><span class="val">${esc(fmt(m))}</span>${bar}
+        <span class="sub"><span class="st-t ${st(m.status)}"><span class="st ${st(m.status)}" aria-hidden="true"></span>${STATUS_SHORT[m.status] || ''}</span>${r ? ` · Repère : ${r.p10.toFixed(m.decimals)} à ${r.p90.toFixed(m.decimals)}${unit}` : ''}${m.personal ? ` · Ton habitude : ${m.personal.p50.toFixed(m.decimals)}` : ''}</span>
         ${m.help ? `<span class="help">${esc(m.help)}</span>` : ''}
         ${r ? `<span class="src">Source : ${esc(r.source)}</span>` : ''}</div>`;
     }).join('')}</section>`).join('')}`;
@@ -423,11 +428,16 @@ function bindMore(a, blob) {
       const url = URL.createObjectURL(out); st.innerHTML = `<a href="${url}" download="${file.name}">Télécharger la vidéo annotée</a>`;
     }
   };
+  let driveReady = false;
+  drive.prepare().then((ok) => { driveReady = ok; }).catch(() => {});
   document.getElementById('drive').onclick = async () => {
     const st = document.getElementById('drivest');
+    if (!driveReady) { st.innerHTML = 'Drive n’est pas encore configuré (ou pas encore prêt) : voir <a href="#/settings">Réglages</a>.'; return; }
+    // L'autorisation doit partir tout de suite au toucher, avant tout « await ».
+    const auth = drive.authorize();
     try {
-      const drive = await import('./drive.js');
-      if (!(await drive.isConfigured())) { st.innerHTML = 'Drive n’est pas encore configuré : <a href="#/settings">Réglages</a>.'; return; }
+      st.textContent = 'Connexion à Google…';
+      await auth;
       st.textContent = 'Envoi vers Drive…';
       const d = new Date(a.date);
       const baseName = `${d.toISOString().slice(0, 10)}_${a.club}_${a.view}_${a.id}`;
@@ -481,17 +491,16 @@ function chartSvg(list, metricId) {
   const band = ref ? `<rect x="0" width="${W}" y="${Y(ref.p90)}" height="${Y(ref.p10) - Y(ref.p90)}" fill="rgba(123,211,137,0.15)"/>` : '';
   const path = pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p.m.value).toFixed(1)}`).join('');
   const last = pts[pts.length - 1].m;
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Évolution : dernière valeur ${fmt(last)}">${band}
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Évolution : dernière valeur ${esc(fmt(last))}">${band}
     <path d="${path}" fill="none" stroke="#EEF3EF" stroke-width="2"/>
     ${pts.map((p, i) => `<circle cx="${X(i)}" cy="${Y(p.m.value)}" r="${p.a.good ? 5 : 3.5}" fill="${p.a.good ? '#F2C14E' : '#7BD389'}"/>`).join('')}
-    </svg><p class="small muted">Du plus ancien (à gauche) au plus récent (à droite). Bande verte : plage de référence. Points jaunes : tes bons coups. Dernière valeur : <b class="ink">${fmt(last)}</b>.</p>`;
+    </svg><p class="small muted">Du plus ancien (à gauche) au plus récent (à droite). Bande verte : plage de référence. Points jaunes : tes bons coups. Dernière valeur : <b class="ink">${esc(fmt(last))}</b>.</p>`;
 }
 
 // ---------------------------------------------------------------- réglages
 async function settings() {
   const left = await store.getSetting('leftHanded', false);
   const clientId = await store.getSetting('driveClientId', '');
-  const sheetId = await store.getSetting('driveSheetId', '');
   const n = (await store.listAnalyses()).length;
   let usage = '';
   try { const e = await navigator.storage?.estimate(); if (e) usage = `${(e.usage / 1e6).toFixed(0)} Mo utilisés sur cet iPhone.`; } catch { /* */ }
@@ -501,9 +510,8 @@ async function settings() {
     <div class="segmented"><button data-hand="0" aria-pressed="${!left}">Droitier</button><button data-hand="1" aria-pressed="${left}">Gaucher</button></div>
     <p class="small muted" style="margin-top:6px">Pour un gaucher, l’image est retournée avant l’analyse pour utiliser les mêmes références.</p>
     <div class="card"><h3>Google Drive</h3>
-      <p class="small muted">Sauvegarde de tes analyses dans le dossier « Analyse Swing Golf ». Configuration unique, gratuite (voir le guide fourni avec l'app).</p>
+      <p class="small muted">Sauvegarde de tes analyses dans un dossier « Analyse Swing Golf (app) » que l’app crée dans ton Drive, avec un tableau de suivi. Configuration unique, gratuite (voir le guide fourni avec l'app).</p>
       <div class="field"><label for="cid">ID client OAuth Google</label><input id="cid" type="text" autocomplete="off" value="${esc(clientId)}" placeholder="xxxx.apps.googleusercontent.com"></div>
-      <div class="field" style="margin-top:10px"><label for="sid">ID du Google Sheets de suivi (facultatif)</label><input id="sid" type="text" autocomplete="off" value="${esc(sheetId)}"></div>
       <button class="btn secondary" id="savedrive" style="margin-top:12px">Enregistrer</button>
     </div>
     <div class="card"><h3>Mes données</h3>
@@ -515,7 +523,6 @@ async function settings() {
   $app.querySelectorAll('[data-hand]').forEach((b) => b.onclick = async () => { await store.setSetting('leftHanded', b.dataset.hand === '1'); render(); });
   document.getElementById('savedrive').onclick = async () => {
     await store.setSetting('driveClientId', document.getElementById('cid').value.trim());
-    await store.setSetting('driveSheetId', document.getElementById('sid').value.trim());
     toast('Réglages Drive enregistrés');
   };
   document.getElementById('exp').onclick = async () => {

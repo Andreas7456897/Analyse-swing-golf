@@ -13,8 +13,8 @@ export const TM_FIELDS = [
   { id: 'launchDirection', label: 'Direction de départ', unit: '°', keys: ['launch dir', 'launch direction'] },
   { id: 'spinRate', label: 'Spin', unit: 'rpm', keys: ['spin rate', 'spin'] },
   { id: 'spinAxis', label: 'Axe de spin', unit: '°', keys: ['spin axis'] },
-  { id: 'carry', label: 'Carry', unit: 'm', keys: ['carry'] },
-  { id: 'total', label: 'Total', unit: 'm', keys: ['total'] },
+  { id: 'carry', label: 'Carry', unit: 'm ou yd', keys: ['carry'] },
+  { id: 'total', label: 'Total', unit: 'm ou yd', keys: ['total'] },
 ];
 
 // Trackman affiche les côtés en L/R (ex. « 2.1 L »). Convention : gauche = négatif.

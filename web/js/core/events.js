@@ -33,12 +33,36 @@ export const GOLFDB_TIMING = {
  * Retourne { frames: {address, toeup, ...}, confidence: 0..1, warnings: [] }.
  */
 export function detectEvents(frames, fps, model = null) {
-  if (model) {
-    const ids = PHASES.map((p) => p.id);
-    const pos = decode(predict(model, frames));
-    const ev = Object.fromEntries(ids.map((id, i) => [id, pos[i]]));
-    return { frames: ev, confidence: 1, warnings: [], method: 'model' };
+  if (model && frames.length >= 16) {
+    // Le modèle a été entraîné à ~30 i/s : on lui donne la même cadence, puis on revient aux indices d'origine.
+    const step = Math.max(1, fps / (model.fps || 30));
+    const idx = [];
+    for (let t = 0; t < frames.length; t += step) idx.push(Math.round(t));
+    const pos = decode(predict(model, idx.map((i) => frames[i]))).map((p) => idx[p]);
+    const ev = Object.fromEntries(PHASES.map((p, i) => [p.id, pos[i]]));
+    const check = plausibility(ev, fps);
+    if (check.confidence >= 0.6) return { frames: ev, ...check, method: 'model' };
+    // Résultat du modèle peu plausible : on repasse sur la méthode cinématique.
   }
+  return heuristicEvents(frames, fps);
+}
+
+// Contrôle de cohérence : ordre des phases et durées (backswing 0,4–2,5 s, descente 0,12–0,8 s).
+function plausibility(ev, fps) {
+  const warnings = [];
+  let confidence = 1;
+  const order = PHASES.map((p) => ev[p.id]);
+  if (order.some((v, i) => i > 0 && v <= order[i - 1])) { confidence = 0.1; warnings.push('Ordre des phases incohérent.'); }
+  const back = (ev.top - ev.address) / fps, down = (ev.impact - ev.top) / fps;
+  if (back < 0.4 || back > 2.5) { confidence -= 0.3; warnings.push(`Backswing inhabituel (${back.toFixed(2)} s).`); }
+  if (down < 0.12 || down > 0.8) { confidence -= 0.3; warnings.push(`Descente inhabituelle (${down.toFixed(2)} s).`); }
+  // Une descente de pro dure 0,25–0,35 s ; au-delà de 0,5 s, la vidéo est très probablement ralentie.
+  const slowMotion = down > 0.5;
+  if (slowMotion) warnings.push('Vidéo ralentie probable : le tempo et les durées ne sont pas fiables, ils ne sont pas utilisés.');
+  return { confidence: Math.max(0, confidence), warnings, slowMotion };
+}
+
+function heuristicEvents(frames, fps) {
   const n = frames.length;
   const warnings = [];
   const hands = frames.map((f) => mid(f[LM.lWrist], f[LM.rWrist]));
@@ -77,6 +101,12 @@ export function detectEvents(frames, fps, model = null) {
       runStart = -1;
     }
   }
+  if (best[1] === best[0]) {
+    // Aucune période calme (vidéo qui commence en plein swing) : on prend l'instant le plus lent.
+    const k = argMin(sspeed, winFrom, winTo);
+    best = [k, k + 1];
+    warnings.push("Pas d'adresse visible au début de la vidéo : filme quelques secondes avant le swing.");
+  }
   const rest = { x: median(hx.slice(best[0], best[1])), y: median(hy.slice(best[0], best[1])) };
   let address = top;
   while (address > best[0] && Math.hypot(hx[address] - rest.x, hy[address] - rest.y) > 0.02 * bodyH) address--;
@@ -90,7 +120,7 @@ export function detectEvents(frames, fps, model = null) {
   while (finish < after && speed[finish] > calm) finish++;
   if (finish >= n - 1) warnings.push('Le finish semble coupé en fin de vidéo.');
 
-  const at = (a, b, r) => Math.round(a + (b - a) * r);
+  const at = (a, b, r) => Math.min(b - 1, Math.max(a + 1, Math.round(a + (b - a) * r)));
   const ev = {
     address, top, impact, finish,
     toeup: at(address, top, GOLFDB_TIMING.toeup),
@@ -99,13 +129,8 @@ export function detectEvents(frames, fps, model = null) {
     midfollow: at(impact, finish, GOLFDB_TIMING.midfollow),
   };
 
-  // Confiance : cohérence de l'ordre et des durées (backswing 0,5–2 s, descente 0,15–0,6 s).
-  let confidence = 1;
-  const back = (top - address) / fps, down = (impact - top) / fps;
-  if (!(address < top && top < impact && impact < finish)) { confidence = 0.1; warnings.push('Ordre des phases incohérent.'); }
-  if (back < 0.4 || back > 2.5) { confidence -= 0.3; warnings.push(`Backswing inhabituel (${back.toFixed(2)} s).`); }
-  if (down < 0.12 || down > 0.8) { confidence -= 0.3; warnings.push(`Descente inhabituelle (${down.toFixed(2)} s).`); }
-  return { frames: ev, confidence: Math.max(0, confidence), warnings, method: 'heuristic', debug: { peak, peakSpeed, bodyH } };
+  const check = plausibility(ev, fps);
+  return { frames: ev, confidence: check.confidence, slowMotion: check.slowMotion, warnings: [...warnings, ...check.warnings], method: 'heuristic', debug: { peak, peakSpeed, bodyH } };
 }
 
 /** Tempo = durée backswing / durée descente (ratio, sans unité). */

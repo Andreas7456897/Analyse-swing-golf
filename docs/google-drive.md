@@ -1,8 +1,12 @@
 # Activer la sauvegarde Google Drive (gratuit, une seule fois)
 
-L'app enregistre chaque analyse dans ton dossier Drive « Analyse Swing Golf » :
-la vidéo d'origine dans `01_Videos_originales`, un sous-dossier par swing dans `02_Analyses`
-(vidéo annotée, rapport, mesures) et la capture Trackman dans `03_Trackman`.
+Au premier envoi, l'app crée dans ton Drive un dossier « Analyse Swing Golf (app) » :
+- `01_Videos_originales` : tes vidéos d'origine ;
+- `02_Analyses` : un sous-dossier par swing (vidéo annotée, rapport texte, mesures) ;
+- `03_Trackman` : tes captures Trackman ;
+- « Suivi des swings » : un Google Sheets avec une ligne par swing, pour suivre ta progression.
+
+L'app ne demande que l'autorisation minimale « fichiers créés par l'app » : elle ne voit rien d'autre dans ton Drive.
 
 1. Va sur https://console.cloud.google.com et crée un projet (gratuit, pas de carte bancaire).
 2. **API et services > Bibliothèque** : active « Google Drive API » et « Google Sheets API ».
@@ -10,7 +14,6 @@ la vidéo d'origine dans `01_Videos_originales`, un sous-dossier par swing dans 
 4. **Identifiants > Créer des identifiants > ID client OAuth** : type « Application Web ».
    Dans « Origines JavaScript autorisées », mets l'adresse de l'app, par exemple `https://<ton-pseudo>.github.io`.
 5. Copie l'ID client (`xxxx.apps.googleusercontent.com`) dans l'app : **Réglages > Google Drive**.
-6. Facultatif : colle aussi l'ID du Google Sheets « Suivi des swings » (la partie entre `/d/` et `/edit` dans son adresse).
 
 Au premier envoi, Google affiche « application non validée » : c'est normal pour une app perso en mode test.
-Clique sur « Paramètres avancés » puis « Accéder à l'application ».
+Touche « Paramètres avancés », puis « Accéder à l'application ».

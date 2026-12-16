@@ -8,34 +8,60 @@ import { compare, clubById, personalReference } from './reference.js';
 import { coach } from './coach.js';
 
 /**
- * input : { frames, width, height, fps, view?: 'face'|'dtl'|'auto', club, leftHanded, trackman, refs, history }
+ * Prépare les poses et calcule les mesures pour des phases données.
+ * Partagé par l'app et par l'entraînement (tools/metrics_cli.mjs), pour mesurer les pros
+ * exactement comme on mesure l'utilisateur.
+ */
+export function measure(frames, ev, fps, view) {
+  const warnings = [];
+  const a = frames[ev.address];
+  if (view === 'dtl') {
+    // De derrière, le côté arrière (droit pour un droitier) est le plus proche de la caméra.
+    // Si le modèle dit l'inverse à l'adresse, son étiquetage gauche/droite est inversé.
+    const zR = a[LM.rShoulder].z + a[LM.rHip].z, zL = a[LM.lShoulder].z + a[LM.lHip].z;
+    if (zR > zL) frames = swapAllLeftRight(frames);
+  } else if (a[LM.lShoulder].x < a[LM.rShoulder].x) {
+    // De face, un droitier a son épaule gauche (côté cible) à droite de l'image.
+    frames = swapAllLeftRight(frames);
+    warnings.push("Gauche et droite semblaient inversés sur la vidéo : corrigé automatiquement. Vérifie la latéralité dans les réglages si les mesures te paraissent étranges.");
+  }
+  const r = computeMetrics(frames, ev, fps, view);
+  return { frames, metrics: r.metrics, warnings: [...warnings, ...r.warnings] };
+}
+
+/**
+ * input : { frames, width, height, fps, view?: 'face'|'dtl'|'auto', club, leftHanded, trackman, refs, history, eventModel }
  */
 export function analyzeSwing(input) {
   const { width, height, fps, club = 'fer7', leftHanded = false, trackman = null, refs = null, history = [] } = input;
-  let frames = prepareFrames(input.frames, width, height, { mirror: leftHanded, smoothWin: Math.max(1, Math.round(fps / 60)) });
-  const events = detectEvents(frames, fps, input.eventModel || null);
-  const guessed = guessView(frames, events.frames);
+  const prepared = prepareFrames(input.frames, width, height, { mirror: leftHanded, smoothWin: Math.max(1, Math.round(fps / 60)) });
+  const events = detectEvents(prepared, fps, input.eventModel || null);
+  const guessed = guessView(prepared, events.frames);
   const view = !input.view || input.view === 'auto' ? guessed.view : input.view;
   const warnings = [...events.warnings];
   if (input.view && input.view !== 'auto' && input.view !== guessed.view) {
     warnings.push(`La vue choisie (${input.view === 'face' ? 'de face' : 'de derrière'}) ne ressemble pas à la vidéo : vérifie ce choix.`);
   }
-  // De derrière (DTL), le côté arrière (droit pour un droitier) est le plus proche de la caméra.
-  // Si le modèle dit l'inverse à l'adresse, son étiquetage gauche/droite est inversé.
-  if (view === 'dtl') {
-    const a = frames[events.frames.address];
-    const zR = a[LM.rShoulder].z + a[LM.rHip].z, zL = a[LM.lShoulder].z + a[LM.lHip].z;
-    if (zR > zL) frames = swapAllLeftRight(frames);
-  }
-  const { metrics, warnings: mw } = computeMetrics(frames, events.frames, fps, view);
-  warnings.push(...mw);
+  const m = measure(prepared, events.frames, fps, view);
+  warnings.push(...m.warnings);
+  let metrics = m.metrics;
+  // Vidéo ralentie : les durées ne veulent plus rien dire.
+  if (events.slowMotion) metrics = metrics.filter((x) => x.id !== 'tempo' && x.id !== 'backswing_time');
   const personal = personalReference(history, club, view);
   const compared = compare(metrics, refs, club, personal);
-  const feedback = coach(compared, { view, clubGroup: clubById(club).group, trackman });
+  const clubGroup = clubById(club).group;
+  let feedback;
+  if (events.confidence < 0.5) {
+    feedback = {
+      priorities: [], strengths: [], notes: [],
+      summary: "Je n'ai pas réussi à repérer les phases du swing avec assez de certitude, donc pas de conseil cette fois. Vérifie que la vidéo montre un swing complet, de l'adresse au finish, à vitesse normale.",
+    };
+  } else {
+    feedback = coach(compared, { view, clubGroup, trackman, leftHanded });
+  }
   return {
     view, viewGuess: guessed, club, leftHanded, fps,
-    events: events.frames, eventConfidence: events.confidence,
+    events: events.frames, eventConfidence: events.confidence, eventMethod: events.method, slowMotion: Boolean(events.slowMotion),
     metrics: compared, feedback, warnings, personalN: personal ? Object.values(personal)[0]?.n : 0,
-    framesPx: frames, // pour dessiner les overlays
   };
 }

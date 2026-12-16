@@ -5,10 +5,11 @@
 // On remonte à la cause la plus en amont : un défaut à l'adresse passe avant un défaut à l'impact.
 
 const PHASE_WEIGHT = { address: 1.3, top: 1.15, midback: 1.15, middown: 1.1, impact: 1.0, finish: 0.8 };
-const HEURISTIC = 'seuil v0 du projet (heuristique, à calibrer)';
 
 const byId = (ms) => Object.fromEntries(ms.map((m) => [m.id, m]));
 const sev = (m) => (m && m.status === 'bad' ? 1 : m && m.status === 'warn' ? 0.5 : 0);
+// Une règle fondée sur une plage de référence ne s'applique que si la plage existe et que la mesure en sort.
+const outOfRange = (m) => Boolean(m?.refRange) && (m.status === 'warn' || m.status === 'bad');
 const over = (v, t, span) => (v > t ? Math.min(1, 0.4 + (v - t) / span) : 0);
 
 const RULES = [
@@ -16,8 +17,7 @@ const RULES = [
   {
     id: 'tempo', phase: 'top',
     test: (M) => {
-      const m = M.tempo; if (!m || !m.refRange) return null;
-      if (m.status === 'ok') return null;
+      const m = M.tempo; if (!outOfRange(m)) return null;
       const fast = m.side < 0;
       return {
         severity: sev(m) * 0.9,
@@ -31,7 +31,7 @@ const RULES = [
   {
     id: 'stance', phase: 'address', view: 'face',
     test: (M) => {
-      const m = M.stance_ratio; if (!m || m.status === 'ok' || m.status === 'none') return null;
+      const m = M.stance_ratio; if (!outOfRange(m)) return null;
       const narrow = m.side < 0;
       return {
         severity: sev(m),
@@ -44,12 +44,12 @@ const RULES = [
   {
     id: 'sway', phase: 'top', view: 'face',
     test: (M) => {
-      const m = M.hip_sway_top; if (!m) return null;
+      const m = M.hip_sway_top; if (!m || m.lowConfidence) return null;
       const s = over(-m.value, 12, 20); if (!s) return null;
       return {
         severity: s, heuristic: true,
         title: 'Les hanches glissent vers l’arrière au backswing (sway)',
-        why: `Au sommet, ton bassin s'est décalé de ${Math.abs(m.value).toFixed(0)} % de la largeur d'épaules à l’opposé de la cible. On cherche à tourner autour de la jambe arrière plutôt qu'à glisser (${HEURISTIC}).`,
+        why: `Au sommet, ton bassin s'est décalé de ${Math.abs(m.value).toFixed(0)} % de la largeur d'épaules à l’opposé de la cible. On cherche à tourner autour de la jambe arrière plutôt qu'à glisser.`,
         drill: 'Place un sac ou une chaise contre l’extérieur de ta hanche arrière. Fais ton backswing sans la toucher, en sentant le poids à l’intérieur du pied arrière.',
       };
     },
@@ -57,12 +57,13 @@ const RULES = [
   {
     id: 'head_top', phase: 'top', view: 'face',
     test: (M) => {
-      const m = M.head_move_top; if (!m) return null;
-      const s = over(Math.abs(m.value), 20, 25); if (!s) return null;
+      const m = M.head_move_top; if (!m || m.lowConfidence) return null;
+      // Un léger recul de la tête au backswing est normal ; vers la cible, c'est un « reverse pivot ».
+      const s = m.value > 0 ? over(m.value, 10, 20) : over(-m.value, 30, 25); if (!s) return null;
       return {
         severity: s * 0.8, heuristic: true,
         title: 'La tête se déplace beaucoup au backswing',
-        why: `Ta tête a bougé de ${Math.abs(m.value).toFixed(0)} % de la largeur d'épaules entre l’adresse et le sommet (${HEURISTIC}). Un léger déplacement vers l’arrière est normal, un grand mouvement rend le contact irrégulier.`,
+        why: `Ta tête a bougé de ${Math.abs(m.value).toFixed(0)} % de la largeur d'épaules entre l’adresse et le sommet. Un léger déplacement vers l’arrière est normal, un grand mouvement rend le contact irrégulier.`,
         drill: 'Fais-toi filmer avec un repère vertical (bâton ou ligne) sur la vidéo au niveau de ta tête, et garde ta tête dans cette zone sur des demi-swings.',
       };
     },
@@ -70,12 +71,12 @@ const RULES = [
   {
     id: 'hands_behind', phase: 'impact', view: 'face', clubs: ['fers', 'wedges', 'hybride'],
     test: (M) => {
-      const m = M.hands_ahead_impact; if (!m) return null;
+      const m = M.hands_ahead_impact; if (!m || m.lowConfidence) return null;
       const s = over(-m.value, 5, 20); if (!s) return null;
       return {
         severity: s, heuristic: true,
         title: 'Mains en retard à l’impact (le club « dépasse » les mains)',
-        why: `À l'impact, tes mains sont ${Math.abs(m.value).toFixed(0)} % de largeur d'épaules derrière leur position d'adresse. Avec les fers, on cherche des mains légèrement devant la balle pour comprimer la balle (${HEURISTIC}).`,
+        why: `À l'impact, tes mains sont ${Math.abs(m.value).toFixed(0)} % de largeur d'épaules derrière leur position d'adresse. Avec les fers, on cherche des mains légèrement devant la balle pour comprimer la balle.`,
         drill: 'Exercice du sac d’impact (ou d’une serviette pliée) : arrive avec les mains devant la tête de club et garde la position 2 secondes. Ensuite, fais des demi-swings en gardant cette sensation.',
       };
     },
@@ -83,12 +84,12 @@ const RULES = [
   {
     id: 'hang_back', phase: 'finish', view: 'face',
     test: (M) => {
-      const m = M.finish_balance; if (!m) return null;
+      const m = M.finish_balance; if (!m || m.lowConfidence) return null;
       const s = over(-m.value, 25, 30); if (!s) return null;
       return {
         severity: s, heuristic: true,
         title: 'Le poids reste sur le pied arrière au finish',
-        why: `Au finish, ton bassin est à ${Math.abs(m.value).toFixed(0)} % de largeur d'épaules derrière ton pied avant. Le poids devrait être presque entièrement sur le pied avant (${HEURISTIC}).`,
+        why: `Au finish, ton bassin est à ${Math.abs(m.value).toFixed(0)} % de largeur d'épaules derrière ton pied avant. Le poids devrait être presque entièrement sur le pied avant.`,
         drill: 'Finis chaque swing en équilibre sur le pied avant, le talon arrière décollé, et tiens la position 3 secondes. Si tu perds l’équilibre, ralentis le swing.',
       };
     },
@@ -96,7 +97,7 @@ const RULES = [
   {
     id: 'lead_arm', phase: 'midback', view: 'face',
     test: (M) => {
-      const m = M.lead_arm_midback; if (!m || m.status === 'ok' || m.status === 'none' || m.side > 0) return null;
+      const m = M.lead_arm_midback; if (!outOfRange(m) || m.side > 0) return null;
       return {
         severity: sev(m) * 0.8,
         title: 'Bras avant très plié au backswing',
@@ -109,7 +110,7 @@ const RULES = [
   {
     id: 'posture', phase: 'address', view: 'dtl',
     test: (M) => {
-      const m = M.spine_angle_address; if (!m || m.status === 'ok' || m.status === 'none') return null;
+      const m = M.spine_angle_address; if (!outOfRange(m)) return null;
       const upright = m.side < 0;
       return {
         severity: sev(m),
@@ -123,15 +124,15 @@ const RULES = [
     id: 'early_ext', phase: 'impact', view: 'dtl',
     test: (M) => {
       const h = M.hip_toward_ball_impact, c = M.spine_angle_change_impact;
-      const s1 = h ? over(h.value, 8, 20) : 0;
-      const s2 = c && c.status !== 'ok' && c.status !== 'none' && c.side < 0 ? sev(c) : 0;
+      const s1 = h && !h.lowConfidence ? over(h.value, 12, 20) : 0;
+      const s2 = c && !c.lowConfidence ? (outOfRange(c) && c.side < 0 ? sev(c) : over(-c.value, 12, 10)) : 0;
       const s = Math.max(s1, s2); if (!s) return null;
       const parts = [];
-      if (h && s1) parts.push(`ton bassin avance de ${h.value.toFixed(0)} % de la longueur du tronc vers la balle (${HEURISTIC})`);
-      if (c && s2) parts.push(`ton buste se redresse de ${Math.abs(c.value).toFixed(0)}° (référence : entre ${c.refRange.p10.toFixed(0)}° et ${c.refRange.p90.toFixed(0)}°)`);
+      if (h && s1) parts.push(`ton bassin avance de ${h.value.toFixed(0)} % de la longueur du tronc vers la balle`);
+      if (c && s2) parts.push(`ton buste se redresse de ${Math.abs(c.value).toFixed(0)}°`);
       return {
-        severity: s,
-        title: 'Early extension : le bassin avance vers la balle à l’impact',
+        severity: s, heuristic: !(c && outOfRange(c)),
+        title: 'Le bassin avance vers la balle à l’impact (early extension)',
         why: `Entre l'adresse et l'impact, ${parts.join(' et ')}. Ça oblige les mains à compenser et donne des contacts irréguliers (gratte, top, shank).`,
         drill: 'Place une chaise (ou un sac) juste derrière tes fesses à l’adresse. Fais des swings lents en gardant les fesses en contact jusqu’après l’impact.',
       };
@@ -140,16 +141,16 @@ const RULES = [
   {
     id: 'ott', phase: 'middown', view: 'dtl',
     test: (M, ctx) => {
-      const m = M.hand_path_downswing; if (!m) return null;
+      const m = M.hand_path_downswing; if (!m || m.lowConfidence) return null;
       let s = over(m.value, 8, 20);
-      const path = ctx.trackman?.clubPath;
+      const path = Number.isFinite(ctx.trackman?.clubPath) ? ctx.trackman.clubPath * (ctx.leftHanded ? -1 : 1) : NaN;
       if (Number.isFinite(path) && path < -2) s = Math.max(s, 0.6);
       if (!s) return null;
-      const tm = Number.isFinite(path) ? ` Trackman le confirme : chemin de club de ${path.toFixed(1)}° (de l'extérieur vers l'intérieur).` : '';
+      const tm = Number.isFinite(path) ? ` Trackman le confirme : chemin de club de ${path.toFixed(1)}° (de l'extérieur vers l'intérieur pour toi).` : '';
       return {
         severity: s, heuristic: !Number.isFinite(path),
         title: 'Tendance over-the-top : les mains partent vers la balle en début de descente',
-        why: `En descente, tes mains passent ${m.value.toFixed(0)} % de la longueur du tronc plus loin du corps qu'à la montée (${HEURISTIC}).${tm} C'est la cause classique du slice et des coups tirés.`,
+        why: `En descente, tes mains passent ${m.value.toFixed(0)} % de la longueur du tronc plus loin du corps qu'à la montée.${tm} C'est la cause classique du slice et des coups tirés.`,
         drill: 'Pump drill : monte au sommet, redescends les mains jusqu’à la hanche arrière en laissant le coude arrière revenir près du corps, 3 fois, puis frappe. Tu peux aussi poser un bâton d’alignement au sol, pointé à droite de la cible, pour guider un chemin de l’intérieur.',
       };
     },
@@ -158,12 +159,13 @@ const RULES = [
     id: 'head_dip', phase: 'impact', view: 'dtl',
     test: (M) => {
       const m = M.head_height_impact; if (!m) return null;
-      const s = Math.max(over(-m.value, 4, 6), over(m.value, 4, 6)); if (!s) return null;
+      if (m.lowConfidence) return null;
+      const s = Math.max(over(-m.value, 6, 6), over(m.value, 5, 6)); if (!s) return null;
       const dip = m.value < 0;
       return {
         severity: s * 0.8, heuristic: true,
         title: dip ? 'La tête descend vers la balle' : 'La tête se relève avant l’impact',
-        why: `Ta tête ${dip ? 'descend' : 'monte'} de ${Math.abs(m.value).toFixed(1)} % de ta taille entre l'adresse et l'impact (${HEURISTIC}). La hauteur du point bas du swing change avec, ce qui rend le contact irrégulier.`,
+        why: `Ta tête ${dip ? 'descend' : 'monte'} de ${Math.abs(m.value).toFixed(1)} % de ta taille entre l'adresse et l'impact. La hauteur du point bas du swing change avec, ce qui rend le contact irrégulier.`,
         drill: dip ? 'Garde tes jambes actives et pousse le sol en descente : fais des swings à 50 % en gardant la tête à la même hauteur.' : 'Garde la poitrine vers la balle jusqu’après l’impact, avec l’exercice de la chaise derrière les fesses.',
       };
     },
@@ -171,12 +173,15 @@ const RULES = [
 ];
 
 // Règles qui utilisent seulement les données Trackman (lois du vol de balle).
-function trackmanNotes(tm, clubGroup) {
+function trackmanNotes(raw, clubGroup, leftHanded) {
   const notes = [];
-  if (!tm) return notes;
+  if (!raw) return notes;
+  // Pour un gaucher, on ramène chemin et face dans la convention d'un droitier.
+  const k = leftHanded ? -1 : 1;
+  const tm = { ...raw, clubPath: raw.clubPath * k, faceAngle: raw.faceAngle * k };
   if (Number.isFinite(tm.clubPath) && Number.isFinite(tm.faceAngle)) {
     const ftp = tm.faceAngle - tm.clubPath;
-    const curve = Math.abs(ftp) < 2 ? 'peu d’effet' : ftp > 0 ? 'un effet vers la droite (fade/slice pour un droitier)' : 'un effet vers la gauche (draw/hook pour un droitier)';
+    const curve = Math.abs(ftp) < 2 ? 'peu d’effet' : ftp > 0 ? 'un effet qui l’éloigne de ton corps (fade ou slice)' : 'un effet qui la ramène vers ton corps (draw ou hook)';
     notes.push(`La balle part surtout dans la direction de la face (${tm.faceAngle.toFixed(1)}°). Elle prend ensuite ${curve}, car la face est à ${ftp.toFixed(1)}° du chemin de club.`);
   }
   if (Number.isFinite(tm.attackAngle)) {
@@ -209,7 +214,7 @@ export function coach(metrics, ctx) {
     .slice(0, 3)
     .map((m) => `${m.label} : ${fmt(m)}, dans la plage de référence.`);
 
-  const notes = trackmanNotes(ctx.trackman, ctx.clubGroup);
+  const notes = trackmanNotes(ctx.trackman, ctx.clubGroup, ctx.leftHanded);
   let summary;
   if (!priorities.length) summary = 'Aucun défaut majeur détecté sur les mesures disponibles. Continue à filmer pour construire ta référence perso.';
   else summary = `Priorité n°1 : ${priorities[0].title.toLowerCase()}. On travaille ça d'abord, le reste suit souvent.`;

@@ -59,11 +59,10 @@ CADDIE_MAP = {
         "lead_arm_impact": lambda r: r["5-LEFT-ARM-ANGLE"],
     },
     "dtl": {
-        "spine_angle_address": lambda r: 90 - r["0-SPINE-ANGLE"],
+        # Angle de colonne, coude arrière et jambe avant : exclus après relecture. Leurs valeurs
+        # CaddieSet ne correspondent pas à nos mesures (points du corps différents, projection
+        # 2D de derrière, jambe avant masquée). Ces mesures attendent les plages « pros ».
         "trail_knee_address": lambda r: r["0-LOWER-ANGLE"],
-        "trail_arm_top": lambda r: r["3-RIGHT-ARM-ANGLE"],
-        "spine_angle_change_impact": lambda r: r["0-SPINE-ANGLE"] - r["5-SPINE-ANGLE"],
-        "lead_knee_impact": lambda r: r["5-LEFT-LEG-ANGLE"],
     },
 }
 CADDIE_GROUPS = {"driver": ["W1"], "bois": ["W3"], "fers": ["I4", "I5", "I6", "I7", "I8", "I9"]}
@@ -79,11 +78,14 @@ def caddieset():
             rows = sub[sub.ClubType.isin(clubs)]
             for mid, fn in metrics.items():
                 vals = rows.apply(fn, axis=1)
-                # Un angle articulaire à 0 exact signifie une détection ratée dans CaddieSet.
-                vals = vals[(vals != 0) | mid.endswith("change_impact")]
+                # Un angle articulaire à 0° exact signifie une détection ratée dans CaddieSet
+                # (une inclinaison d'épaules à 0°, elle, est possible).
+                if "ARM" in mid.upper() or "knee" in mid:
+                    vals = vals[vals != 0]
                 r = pct(vals.values)
                 if r:
-                    out[f"{view}:{mid}:{group}"] = r
+                    golfers = int(rows.loc[vals.dropna().index, "GolferId"].nunique())
+                    out[f"{view}:{mid}:{group}"] = r | {"golfers": golfers}
     return out, int(len(good)), int(len(d))
 
 
@@ -104,6 +106,14 @@ def main():
         "phase_timing": timing,
         "metrics": caddie,
     }
+    # On garde ce que l'entraînement a ajouté (plages pros, modèle de phases).
+    if os.path.exists(OUT):
+        old = json.load(open(OUT))
+        for k in ("pros", "event_model"):
+            if k in old:
+                ref[k] = old[k]
+        if "pros" in old.get("sources", {}):
+            ref["sources"]["pros"] = old["sources"]["pros"]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:
         json.dump(ref, f, indent=1, ensure_ascii=False)
