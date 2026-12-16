@@ -1,0 +1,38 @@
+// Test de bout en bout dans Chrome headless : envoi d'une vidéo -> écran résultat.
+// Usage : node tests/e2e.mjs <url> <video> <dossier captures>
+import { chromium } from 'playwright-core';
+const [url, video, out] = process.argv.slice(2);
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push(String(e)));
+await page.goto(url + '#/');
+await page.screenshot({ path: `${out}/1-accueil.png` });
+await page.goto(url + '#/new');
+await page.setInputFiles('#file', video);
+await page.click('[data-club="driver"]');
+await page.screenshot({ path: `${out}/2-nouveau.png`, fullPage: true });
+await page.click('#go');
+await page.waitForTimeout(4000);
+await page.screenshot({ path: `${out}/3-analyse.png` });
+await page.waitForURL(/#\/result\//, { timeout: 240000 });
+await page.waitForTimeout(2500);
+await page.screenshot({ path: `${out}/4-coach.png`, fullPage: true });
+await page.click('[data-tab="metrics"]');
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${out}/5-mesures.png`, fullPage: true });
+await page.click('[data-ph="top"]');
+await page.waitForTimeout(800);
+await page.screenshot({ path: `${out}/6-sommet.png` });
+await page.click('[data-tab="more"]');
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${out}/7-plus.png`, fullPage: true });
+await page.goto(url + '#/history');
+await page.waitForTimeout(800);
+await page.screenshot({ path: `${out}/8-progres.png`, fullPage: true });
+await page.goto(url + '#/settings');
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${out}/9-reglages.png`, fullPage: true });
+console.log('Erreurs console :', errors.length ? errors : 'aucune');
+await browser.close();

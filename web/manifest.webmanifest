@@ -1,0 +1,17 @@
+{
+  "name": "Analyse Swing",
+  "short_name": "Swing",
+  "description": "Analyse de swing de golf sur l'iPhone : phases, mesures, références et exercices.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0E1512",
+  "theme_color": "#0E1512",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
