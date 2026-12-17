@@ -26,6 +26,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Chaque publication change la version du cache : l'iPhone récupère toujours les nouveaux fichiers.
+      - run: sed -i "s/const VERSION = '[^']*'/const VERSION = 'swing-${GITHUB_SHA::8}'/" web/sw.js && grep -m1 VERSION web/sw.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: web }
