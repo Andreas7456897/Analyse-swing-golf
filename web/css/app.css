@@ -133,6 +133,18 @@ details.card[open] summary::after { content: "－"; }
 .player { position: relative; margin: 4px -16px 0; background: #000; }
 .player canvas { display: block; width: 100%; height: auto; max-height: 62dvh; object-fit: contain; }
 .player video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; } /* invisible mais décodée (iPhone) */
+.player canvas { cursor: zoom-in; }
+.player-tools { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; }
+.chip-btn { min-width: 40px; min-height: 36px; padding: 4px 12px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.6); color: #fff; font: inherit; font-size: 14px; font-weight: 700; }
+.chip-btn[aria-pressed="true"] { background: var(--accent); color: #000; border-color: var(--accent); }
+body.noscroll { overflow: hidden; }
+.stage.fs { position: fixed; inset: 0; z-index: 100; background: #000; display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 8px); }
+.stage.fs .player { flex: 1; min-height: 0; margin: 0 -12px; display: flex; align-items: center; justify-content: center; }
+.stage.fs .player canvas { width: auto; height: auto; max-width: 100%; max-height: 100%; cursor: pointer; }
+.stage.fs .player .badge { display: none; }
+.stage.fs .player-tools { top: 8px; }
+.stage.fs .phases { margin: 4px -12px 0; padding: 0 12px 4px; }
 .player .badge { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,0.6); padding: 4px 10px; border-radius: 99px; font-size: 13px; font-weight: 700; }
 .controls { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
 .controls .speed { min-width: 52px; font-variant-numeric: tabular-nums; }

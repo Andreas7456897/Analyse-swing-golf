@@ -4,6 +4,7 @@ import { LM } from './core/signal.js';
 import { PHASES } from './core/events.js';
 import { liveChecks } from './core/live.js';
 import { clubAt } from './core/club-track.js';
+import { calloutsFor, fadeAt, lm, smoothPath } from './core/focus.js';
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
 const C = { bone: 'rgba(255,255,255,0.85)', joint: '#7BD389', ref: 'rgba(255,255,255,0.7)', back: '#7DB7F0', down: '#C9A7F5', text: '#fff' };
@@ -20,6 +21,18 @@ export class AnnotatedPlayer {
     this.canvas = canvas; this.video = video; this.a = analysis;
     this.live = liveChecks(analysis.pose.frames, analysis.events, analysis.view, analysis.pose.width || 1, analysis.pose.height || 1);
     this.ctx = canvas.getContext('2d');
+    // 'simple' : seulement les repères utiles ; 'full' : avec le squelette complet.
+    this.mode = 'simple';
+    // Fenêtre d'affichage des étiquettes autour d'une phase : ~0,15 s de swing réel.
+    const fps = analysis.pose.fps || 30, k = analysis.speed || 1;
+    this.win = Math.max(3, Math.round(0.15 * fps * k));
+    this.callouts = Object.fromEntries(PHASES.map((p) => [p.id, calloutsFor(analysis.metrics || [], p.id)]));
+    // Trajectoires lissées (~0,02 s de swing réel) pour un tracé fluide.
+    const half = Math.max(1, Math.round(0.02 * fps * k));
+    const fr = analysis.pose.frames;
+    const two = (f, u, v) => (f?.[u] && f?.[v] ? { x: (f[u][0] + f[v][0]) / 2, y: (f[u][1] + f[v][1]) / 2 } : null);
+    this.handsS = smoothPath(fr.map((f) => two(f, LM.lWrist, LM.rWrist)), half);
+    this.headS = smoothPath(fr.map((f) => (f?.[LM.nose] ? { x: f[LM.nose][0], y: f[LM.nose][1] } : null)), half);
     // Tracé du club, seulement si la tête a été trouvée sur une bonne partie du swing.
     const ct = analysis.clubTrack;
     this.club = ct && ct.found >= Math.max(8, 0.4 * ct.n) ? ct : null;
@@ -73,19 +86,19 @@ export class AnnotatedPlayer {
     const ev = this.a.events;
     const s = canvas.width / 400; // épaisseur de trait proportionnelle à la vidéo
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-
-    // Repères figés à l'adresse.
-    const a = frames[ev.address];
-    // Chaque repère prend en direct la couleur du contrôle correspondant (blanc hors swing).
     const L = this.live[i] || {};
     const col = (k) => ST[L[k]] || C.ref;
+    const inSwing = i >= ev.address && i <= ev.finish;
+
+    // 1. Repères figés à l'adresse (pointillés fins), qui prennent en direct la couleur du contrôle.
+    const a = frames[ev.address];
     if (a) {
-      ctx.setLineDash([8 * s, 6 * s]); ctx.lineWidth = 2.6 * s;
+      ctx.setLineDash([7 * s, 6 * s]); ctx.lineWidth = 2 * s;
       const hip = mid(this.pt(a, LM.lHip), this.pt(a, LM.rHip));
       const sh = mid(this.pt(a, LM.lShoulder), this.pt(a, LM.rShoulder));
       const head = this.pt(a, LM.nose);
+      const r = 0.045 * canvas.height;
       if (this.a.view === 'dtl') {
-        // Ligne de colonne prolongée + ligne des fesses (hanche arrière, verticale).
         const k = 1.6;
         ctx.strokeStyle = col('spine');
         line(ctx, hip.x - (sh.x - hip.x) * 0.3, hip.y - (sh.y - hip.y) * 0.3, hip.x + (sh.x - hip.x) * k, hip.y + (sh.y - hip.y) * k);
@@ -93,9 +106,8 @@ export class AnnotatedPlayer {
         const backX = hip.x - ball * 0.12 * Math.hypot(sh.x - hip.x, sh.y - hip.y);
         ctx.strokeStyle = col('hip');
         line(ctx, backX, hip.y - canvas.height * 0.12, backX, hip.y + canvas.height * 0.25);
-        // Hauteur de tête : ligne horizontale au sommet du crâne à l'adresse.
         ctx.strokeStyle = col('head');
-        line(ctx, head.x - 0.08 * canvas.height, head.y - 0.045 * canvas.height, head.x + 0.08 * canvas.height, head.y - 0.045 * canvas.height);
+        line(ctx, head.x - 0.08 * canvas.height, head.y - r, head.x + 0.08 * canvas.height, head.y - r);
       } else {
         ctx.strokeStyle = col('head');
         line(ctx, head.x, head.y - canvas.height * 0.1, head.x, head.y + canvas.height * 0.15);
@@ -103,40 +115,72 @@ export class AnnotatedPlayer {
         line(ctx, hip.x, hip.y - canvas.height * 0.12, hip.x, hip.y + canvas.height * 0.3);
       }
       ctx.strokeStyle = col('head');
-      ctx.beginPath(); ctx.arc(head.x, head.y, 0.045 * canvas.height, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(head.x, head.y, r, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
+      if (inSwing) {
+        tag(ctx, 'Tête', head.x + r + 4 * s, head.y - r, s, col('head'));
+      }
     }
 
-    // Trajectoire des mains depuis l'adresse (bleu = montée, rouge = descente).
-    const from = ev.address, to = Math.min(i, ev.finish);
-    for (let j = from + 1; j <= to; j++) {
-      const p = handPt(this, frames[j - 1]), q = handPt(this, frames[j]);
-      if (!p || !q) continue;
-      // Montée en bleu ; descente colorée selon le chemin (vue de derrière), sinon violet.
-      ctx.strokeStyle = j <= ev.top ? C.back : ST[this.live[j]?.path] || C.down; ctx.lineWidth = 3.4 * s;
-      line(ctx, p.x, p.y, q.x, q.y);
+    // 2. Tête actuelle : petit cercle plein qui suit la tête (lissé).
+    const hd = this.headS[i];
+    if (hd && inSwing) {
+      ctx.fillStyle = col('head'); ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.arc(hd.x * canvas.width, hd.y * canvas.height, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // 3. Trace des mains, lissée et continue (bleu à la montée, couleur du chemin à la descente).
+    const to = Math.min(i, ev.finish);
+    if (to > ev.address) {
+      const hs = this.handsS;
+      const P = (k) => hs[k] && { x: hs[k].x * canvas.width, y: hs[k].y * canvas.height };
+      const seg = (from, end, color) => {
+        let started = false;
+        ctx.beginPath();
+        for (let k = from; k <= end; k++) {
+          const p = P(k); if (!p) { started = false; continue; }
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+        }
+        ctx.strokeStyle = color; ctx.stroke();
+      };
+      // Liseré sombre pour que le trait reste lisible sur tous les fonds.
+      ctx.lineWidth = 6 * s; ctx.globalAlpha = 0.35;
+      seg(ev.address, to, '#000');
+      ctx.globalAlpha = 1; ctx.lineWidth = 3.4 * s;
+      seg(ev.address, Math.min(to, ev.top), C.back);
+      if (to > ev.top) {
+        // Descente : morceaux colorés selon le contrôle de chemin (vue de derrière), sinon violet.
+        let k0 = ev.top;
+        for (let k = ev.top + 1; k <= to; k++) {
+          const c = ST[this.live[k]?.path] || C.down, cn = k < to ? ST[this.live[k + 1]?.path] || C.down : null;
+          if (c !== cn) { seg(k0, k, c); k0 = k; }
+        }
+      }
+      const h = P(to);
+      if (h && i <= ev.finish) {
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(h.x, h.y, 5 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = i <= ev.top ? C.back : C.down; ctx.beginPath(); ctx.arc(h.x, h.y, 3.2 * s, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
     if (this.club) this.drawClub(i);
 
-    // Squelette.
-    if (f) {
-      ctx.strokeStyle = C.bone; ctx.lineWidth = 3 * s;
+    // 4. Squelette complet (option) : allégé, sans les points du visage.
+    if (f && this.mode === 'full') {
+      ctx.strokeStyle = C.bone; ctx.lineWidth = 2.2 * s; ctx.globalAlpha = 0.8;
       for (const [u, v] of BONES) {
         const p = this.pt(f, u), q = this.pt(f, v);
         if (p && q) line(ctx, p.x, p.y, q.x, q.y);
       }
-      ctx.fillStyle = C.joint;
-      for (const k of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
-        const p = this.pt(f, k); if (!p) continue;
-        ctx.globalAlpha = p.v < 0.5 ? 0.35 : 1;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 4 * s, 0, Math.PI * 2); ctx.fill();
-      }
       ctx.globalAlpha = 1;
     }
 
+    // 5. Autour de chaque phase : les points qui comptent, surlignés, avec une étiquette courte.
+    this.drawCallouts(i, f, s);
+
     // Nom de la phase la plus proche.
-    const ph = nearestPhase(ev, i);
+    const ph = nearestPhase(ev, i, this.win);
     if (ph) {
       const label = PHASES.find((p) => p.id === ph).label;
       ctx.font = `700 ${16 * s}px -apple-system, sans-serif`;
@@ -145,6 +189,63 @@ export class AnnotatedPlayer {
       ctx.fillStyle = C.text; ctx.fillText(label, 20 * s, canvas.height - 19 * s);
     }
     this.onFrame?.(i);
+  }
+
+  drawCallouts(i, f, s) {
+    if (!f) return;
+    const { ctx, canvas } = this, ev = this.a.events, lh = !!this.a.leftHanded;
+    const pt = (side, part) => this.pt(f, lm(side, part, lh));
+    const hipC = mid(this.pt(f, LM.lHip), this.pt(f, LM.rHip)), shC = mid(this.pt(f, LM.lShoulder), this.pt(f, LM.rShoulder));
+    const bodyX = hipC.x;
+    const placed = []; // étiquettes déjà posées sur cette image, pour éviter qu'elles se chevauchent
+    for (const ph of PHASES) {
+      const alpha = fadeAt(i, ev[ph.id], this.win);
+      if (!alpha) continue;
+      const cs = this.callouts[ph.id];
+      cs.forEach((c) => {
+        const color = ST[c.status];
+        ctx.globalAlpha = alpha;
+        let anchor;
+        if (c.focus.chain) {
+          const pts = c.focus.chain.map(([side, part]) => pt(side, part)).filter(Boolean);
+          if (pts.length < 2) return;
+          ctx.strokeStyle = '#000'; ctx.lineWidth = 7 * s; ctx.globalAlpha = alpha * 0.35;
+          ctx.beginPath(); pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+          ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 4 * s;
+          ctx.beginPath(); pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+          ctx.fillStyle = '#fff';
+          for (const p of pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 3.6 * s, 0, Math.PI * 2); ctx.fill(); }
+          anchor = pts[Math.floor(pts.length / 2)];
+        } else if (c.focus.spine) {
+          ctx.strokeStyle = color; ctx.lineWidth = 4 * s;
+          line(ctx, hipC.x, hipC.y, shC.x, shC.y);
+          anchor = mid(hipC, shC);
+        } else {
+          const p = c.focus.point === 'head' ? this.pt(f, LM.nose) : c.focus.point === 'hip' ? hipC : mid(this.pt(f, LM.lWrist), this.pt(f, LM.rWrist));
+          ctx.strokeStyle = color; ctx.lineWidth = 3 * s;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 9 * s, 0, Math.PI * 2); ctx.stroke();
+          anchor = p;
+        }
+        // Étiquette sur le côté, reliée au point par un trait.
+        const dir = anchor.x >= bodyX ? 1 : -1;
+        ctx.font = `700 ${13 * s}px -apple-system, sans-serif`;
+        const w = ctx.measureText(c.text).width + 18 * s, h = 26 * s;
+        let x = anchor.x + dir * 34 * s - (dir < 0 ? w : 0);
+        x = Math.max(6 * s, Math.min(canvas.width - w - 6 * s, x));
+        let y = anchor.y - 30 * s;
+        y = Math.max(50 * s, Math.min(canvas.height - 50 * s - h, y));
+        const hit = (yy) => placed.some((r) => x < r.x + r.w && x + w > r.x && yy < r.y + r.h + 4 * s && yy + h + 4 * s > r.y);
+        for (let k = 0; k < 12 && hit(y); k++) y += (k % 2 ? -1 : 1) * (k + 1) * (h + 6 * s) * (k % 2 ? 1 : 1);
+        y = Math.max(50 * s, Math.min(canvas.height - 50 * s - h, y));
+        placed.push({ x, y, w, h });
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.6 * s;
+        line(ctx, anchor.x, anchor.y, dir > 0 ? x : x + w, y + h / 2);
+        ctx.fillStyle = 'rgba(20,20,20,0.78)'; roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + 10 * s, y + h / 2, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillText(c.text, x + 17 * s, y + h / 2 + 4.5 * s);
+      });
+    }
+    ctx.globalAlpha = 1;
   }
 
   drawClub(i) {
@@ -230,10 +331,18 @@ export class AnnotatedPlayer {
   }
 }
 
-function nearestPhase(ev, i) {
+function nearestPhase(ev, i, win = 3) {
   let best = null, bd = Infinity;
   for (const p of PHASES) { const d = Math.abs(ev[p.id] - i); if (d < bd) { bd = d; best = p.id; } }
-  return bd <= 3 ? best : null;
+  return bd <= win * 0.5 ? best : null;
+}
+// Petite étiquette de repère (« Tête », « Bassin »).
+function tag(ctx, text, x, y, s, color) {
+  ctx.font = `600 ${11 * s}px -apple-system, sans-serif`;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  const w = ctx.measureText(text).width + 10 * s;
+  roundRect(ctx, x, y - 9 * s, w, 18 * s, 9 * s); ctx.fill();
+  ctx.fillStyle = color; ctx.fillText(text, x + 5 * s, y + 4 * s);
 }
 function handPt(self, f) { const p = self.pt(f, LM.lWrist), q = self.pt(f, LM.rWrist); return p && q && mid(p, q); }
 function mid(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }

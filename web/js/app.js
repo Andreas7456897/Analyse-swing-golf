@@ -263,8 +263,10 @@ async function result(id) {
   $app.innerHTML = `
     <a class="back-link" href="#/history">‹ Mes swings</a>
     <h1 class="sr-only">Analyse du swing : ${esc(clubById(a.club).label)}, ${VIEW_LABEL[a.view].toLowerCase()}</h1>
+    <div class="stage" id="stage">
     <div class="player"><canvas id="cv" role="img" aria-label="Vidéo de ton swing avec les lignes d'analyse"></canvas><video id="vd" muted playsinline preload="auto"></video>
-      <span class="badge">${esc(clubById(a.club).label)} · ${VIEW_LABEL[a.view]} · ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span></div>
+      <span class="badge">${esc(clubById(a.club).label)} · ${VIEW_LABEL[a.view]} · ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span>
+      <div class="player-tools"><button id="skel" class="chip-btn" aria-pressed="false">Squelette</button><button id="fsbtn" class="chip-btn" aria-label="Agrandir la vidéo">⤢</button></div></div>
     <div class="controls">
       <button id="prev" aria-label="Image précédente">‹</button>
       <button id="play" aria-label="Lecture">▶</button>
@@ -273,8 +275,10 @@ async function result(id) {
       <button id="speed" class="speed" aria-label="Vitesse de lecture : lente">Lent</button>
     </div>
     <div class="phases" role="group" aria-label="Aller à une phase du swing">${PHASES.map((p) => `<button data-ph="${p.id}" class="has-${st(worstByPhase[p.id])}" aria-pressed="false" aria-label="${p.label}${worstByPhase[p.id] ? ` : ${PHASE_STATUS[worstByPhase[p.id]]}` : ''}"><span class="dot" aria-hidden="true"></span>${p.label}</button>`).join('')}</div>
+    </div>
     <p class="legend small muted" aria-hidden="true"><span class="dot bad">✕</span>à corriger <span class="dot warn">!</span>à surveiller <span class="dot ok">✓</span>bien</p>
-    <details class="legend-live"><summary>Lignes : vert = bonne position, rouge = à corriger</summary>
+    <details class="legend-live"><summary>Lire la vidéo : vert = bien, orange = à surveiller, rouge = à corriger</summary>
+      <p>Touche la vidéo pour l’agrandir. À chaque phase, les parties du corps qui comptent s’allument avec une étiquette (« Bras avant ✓ »).</p>
       <p>Les pointillés montrent ta position à l’adresse (tête, bassin${a.view === 'dtl' ? ', buste' : ''}). Ils changent de couleur en direct : vert si tu restes dans la zone, orange à la limite, rouge si tu en sors.</p>
       <p>Trace des mains : bleu à la montée${a.view === 'dtl' ? ', puis vert ou rouge à la descente (rouge = les mains partent vers la balle trop tôt)' : ', violet à la descente'}.</p></details>
     <details class="adjust" ${a.eventConfidence < 0.6 ? 'open' : ''}><summary>Une phase tombe au mauvais moment ?</summary>
@@ -347,6 +351,22 @@ async function result(id) {
   const resetBtn = document.getElementById('resetph');
   if (resetBtn) resetBtn.onclick = async () => { await reanalyze(a, { manual: {} }); toast('Phases automatiques rétablies'); render(); };
   playBtn.onclick = () => (video.paused ? player.play(rate) : player.pause());
+  // Squelette complet (facultatif, retenu d'une analyse à l'autre).
+  const skel = document.getElementById('skel');
+  const setSkel = (on) => { player.mode = on ? 'full' : 'simple'; skel.setAttribute('aria-pressed', on); localStorage.setItem('skeleton', on ? '1' : ''); player.draw(); };
+  setSkel(localStorage.getItem('skeleton') === '1');
+  skel.onclick = () => setSkel(player.mode !== 'full');
+  // Plein écran : la vidéo prend tout l'écran, commandes et phases en bas.
+  const stage = document.getElementById('stage'), fsBtn = document.getElementById('fsbtn');
+  const setFs = (on) => {
+    stage.classList.toggle('fs', on); document.body.classList.toggle('noscroll', on);
+    fsBtn.textContent = on ? '✕' : '⤢'; fsBtn.setAttribute('aria-label', on ? 'Fermer le plein écran' : 'Agrandir la vidéo');
+    requestAnimationFrame(() => player.draw());
+  };
+  fsBtn.onclick = () => setFs(!stage.classList.contains('fs'));
+  document.getElementById('cv').onclick = () => (stage.classList.contains('fs') ? playBtn.click() : setFs(true));
+  const onKey = (e) => { if (e.key === 'Escape' && stage.isConnected) setFs(false); };
+  document.addEventListener('keydown', onKey);
   document.getElementById('prev').onclick = () => player.step(-1);
   document.getElementById('next').onclick = () => player.step(1);
   document.getElementById('speed').onclick = (e) => {

@@ -4,7 +4,7 @@ const CORE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png',
   'js/app.js', 'js/overlay.js', 'js/pose-browser.js', 'js/club-browser.js', 'js/store.js', 'js/ocr.js', 'js/drive.js',
   'js/core/analyze.js', 'js/core/signal.js', 'js/core/events.js', 'js/core/metrics.js', 'js/core/reference.js',
-  'js/core/coach.js', 'js/core/trackman.js', 'js/core/report.js', 'js/core/event-model.js', 'js/core/swing-window.js', 'js/core/resample.js', 'js/core/clean.js', 'js/core/score.js', 'js/core/explain.js', 'js/core/live.js', 'js/core/club-track.js', 'data/references.json', 'models/models.json',
+  'js/core/coach.js', 'js/core/trackman.js', 'js/core/report.js', 'js/core/event-model.js', 'js/core/swing-window.js', 'js/core/resample.js', 'js/core/clean.js', 'js/core/score.js', 'js/core/explain.js', 'js/core/live.js', 'js/core/club-track.js', 'js/core/focus.js', 'data/references.json', 'models/models.json',
 ];
 // Gros fichiers fixes (modèle de pose, moteurs) : mis en cache au premier usage.
 // events.json (modèle de phases, réentraîné de temps en temps) n'en fait pas partie.
