@@ -1,5 +1,5 @@
 // Service worker : l'app fonctionne hors ligne une fois ouverte une première fois.
-const VERSION = 'swing-v0.4.0';
+const VERSION = 'swing-v0.4.2';
 const CORE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png',
   'js/app.js', 'js/overlay.js', 'js/pose-browser.js', 'js/store.js', 'js/ocr.js', 'js/drive.js',
