@@ -4,12 +4,13 @@ import { LM } from './core/signal.js';
 import { PHASES } from './core/events.js';
 import { liveChecks } from './core/live.js';
 import { clubAt } from './core/club-track.js';
-import { calloutsFor, fadeAt, lm, smoothPath } from './core/focus.js';
+import { calloutsFor, fadeAt, lm, smoothPath, rotateTo } from './core/focus.js';
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
 const C = { bone: 'rgba(255,255,255,0.85)', joint: '#7BD389', ref: 'rgba(255,255,255,0.7)', back: '#7DB7F0', down: '#C9A7F5', text: '#fff' };
 // Couleur d'un contrôle en direct : vert = dans la zone, orange = limite, rouge = hors zone.
 const ST = { ok: '#7BD389', warn: '#F2C14E', bad: '#F26D5B' };
+const KEY_PHASES = ['address', 'top', 'impact', 'finish'];
 // Club : shaft et trace de la tête (jaune à la montée, orange à la descente).
 const CL = { shaft: '#FFD166', back: '#FFE29A', down: '#FF8C42', plane: 'rgba(255,209,102,0.75)' };
 
@@ -23,6 +24,7 @@ export class AnnotatedPlayer {
     this.ctx = canvas.getContext('2d');
     // 'simple' : seulement les repères utiles ; 'full' : avec le squelette complet.
     this.mode = 'simple';
+    this.autoStop = true; this.holding = false; this.holdTimer = null;
     // Fenêtre d'affichage des étiquettes autour d'une phase : ~0,15 s de swing réel.
     const fps = analysis.pose.fps || 30, k = analysis.speed || 1;
     this.win = Math.max(3, Math.round(0.15 * fps * k));
@@ -216,6 +218,7 @@ export class AnnotatedPlayer {
           ctx.fillStyle = '#fff';
           for (const p of pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 3.6 * s, 0, Math.PI * 2); ctx.fill(); }
           anchor = pts[Math.floor(pts.length / 2)];
+          if (c.target && alpha > 0.5) this.drawTarget(c, pts, s, alpha);
         } else if (c.focus.spine) {
           ctx.strokeStyle = color; ctx.lineWidth = 4 * s;
           line(ctx, hipC.x, hipC.y, shC.x, shC.y);
@@ -285,14 +288,88 @@ export class AnnotatedPlayer {
     }
   }
 
+  // Ton angle (chiffre) et la position visée (pointillés verts + éventail de la zone visée).
+  drawTarget(c, pts, s, alpha) {
+    const { ctx } = this, t = c.target;
+    const GREEN = 'rgba(123,211,137,', fmt = (v) => (t.unit === '×' ? v.toFixed(2) + '×' : Math.round(v) + '°');
+    const zone = `${t.estimated ? 'zone estimée' : 'visé'} ${t.lo == null ? '≤ ' + fmt(t.hi) : t.hi == null ? '≥ ' + fmt(t.lo) : fmt(t.lo) + '–' + fmt(t.hi)}`;
+    const label = (text, x, y, color) => {
+      ctx.font = `700 ${12 * s}px -apple-system, sans-serif`;
+      const w = ctx.measureText(text).width + 12 * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; roundRect(ctx, x - w / 2, y - 10 * s, w, 20 * s, 10 * s); ctx.fill();
+      ctx.fillStyle = color; ctx.fillText(text, x - w / 2 + 6 * s, y + 4 * s);
+    };
+    ctx.save(); ctx.globalAlpha = alpha;
+    if (pts.length === 3 && t.unit === '°') {
+      // Angle d'articulation : éventail vert = zone visée, pointillés = position visée la plus proche.
+      const [a, b, cc] = pts, len = Math.hypot(cc.x - b.x, cc.y - b.y);
+      const lo = t.lo ?? t.hi - 30, hi = t.hi ?? Math.min(180, t.lo + 30);
+      const a1 = rotateTo(a, b, cc, lo), a2 = rotateTo(a, b, cc, hi);
+      ctx.fillStyle = GREEN + '0.22)';
+      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.arc(b.x, b.y, len, Math.min(a1, a2), Math.max(a1, a2)); ctx.closePath(); ctx.fill();
+      if (t.goal != null) {
+        const g = rotateTo(a, b, cc, t.goal);
+        ctx.setLineDash([6 * s, 5 * s]); ctx.strokeStyle = GREEN + '1)'; ctx.lineWidth = 3 * s;
+        line(ctx, b.x, b.y, b.x + Math.cos(g) * len, b.y + Math.sin(g) * len); ctx.setLineDash([]);
+      }
+      label(fmt(t.value), b.x, b.y + 22 * s, '#fff');
+      const tip = { x: b.x + Math.cos(a2) * len * 1.08, y: b.y + Math.sin(a2) * len * 1.08 };
+      label(zone, tip.x, tip.y, GREEN + '1)');
+    } else if (pts.length === 2 && t.unit === '°') {
+      // Inclinaison des épaules : ligne visée autour du milieu, même sens de pente.
+      const [p, q] = pts, m = mid(p, q), half = Math.hypot(q.x - p.x, q.y - p.y) / 2;
+      if (t.goal != null) {
+        const sg = Math.sign((q.y - p.y) * (q.x - p.x)) || 1, ang = sg * (t.goal * Math.PI) / 180;
+        const dx = Math.cos(ang) * half * 1.3, dy = Math.sin(ang) * half * 1.3;
+        ctx.setLineDash([6 * s, 5 * s]); ctx.strokeStyle = GREEN + '1)'; ctx.lineWidth = 3 * s;
+        line(ctx, m.x - dx, m.y - dy, m.x + dx, m.y + dy); ctx.setLineDash([]);
+      }
+      label(`${fmt(t.value)} · ${zone}`, m.x, m.y - 22 * s, '#fff');
+    } else if (pts.length === 2 && t.unit === '×') {
+      // Écart des pieds : repères verts de la largeur visée, centrés entre les chevilles.
+      const f = this.a.pose.frames[this.indexAt(this.currentTime)];
+      const sh = Math.abs(this.pt(f, LM.lShoulder).x - this.pt(f, LM.rShoulder).x);
+      const [p, q] = pts, m = mid(p, q);
+      for (const r of [t.lo, t.hi].filter((v) => v != null)) {
+        for (const sgn of [-1, 1]) {
+          const x = m.x + (sgn * r * sh) / 2;
+          ctx.strokeStyle = GREEN + '1)'; ctx.lineWidth = 2.5 * s; ctx.setLineDash([4 * s, 4 * s]);
+          line(ctx, x, m.y - 14 * s, x, m.y + 10 * s); ctx.setLineDash([]);
+        }
+      }
+      label(`${fmt(t.value)} · ${zone}`, m.x, m.y + 26 * s, '#fff');
+    }
+    ctx.restore();
+  }
+
   play(rate = 1) {
+    clearTimeout(this.holdTimer); this.holding = false;
     this.video.playbackRate = rate;
     this.video.play();
-    const loop = () => { this.draw(); if (!this.video.paused && !this.video.ended) this.raf = requestAnimationFrame(loop); };
+    this.rate = rate;
+    let last = this.indexAt(this.currentTime);
+    const loop = () => {
+      this.draw();
+      if (this.video.paused || this.video.ended) return;
+      // Arrêt sur image d'environ 1,2 s à chaque phase clé, puis la lecture reprend.
+      const i = this.indexAt(this.currentTime);
+      const hit = this.autoStop && KEY_PHASES.find((ph) => { const k = this.a.events[ph]; return k > last && k <= i; });
+      last = i;
+      if (hit) {
+        this.video.pause(); this.holding = true;
+        this.video.currentTime = this.a.pose.times[this.a.events[hit]];
+        this.holdTimer = setTimeout(() => { if (this.holding) this.play(this.rate); }, 1200);
+        return;
+      }
+      this.raf = requestAnimationFrame(loop);
+    };
     this.raf = requestAnimationFrame(loop);
   }
 
-  pause() { this.video.pause(); cancelAnimationFrame(this.raf); this.draw(); }
+  /** En lecture, ou à l'arrêt sur une phase (et repart tout seul). */
+  get playing() { return !this.video.paused || this.holding; }
+
+  pause() { clearTimeout(this.holdTimer); this.holding = false; this.video.pause(); cancelAnimationFrame(this.raf); this.draw(); }
 
   async seekTo(t) {
     this.pause();
@@ -318,13 +395,14 @@ export class AnnotatedPlayer {
     const t0 = Math.max(0, this.timeOfPhase('address') - 0.5);
     const t1 = Math.min(this.video.duration, this.timeOfPhase('finish') + 0.6);
     await this.seekTo(t0);
+    const auto = this.autoStop; this.autoStop = false;
     rec.start();
     this.play(rate);
     await new Promise((resolve) => {
       const check = () => (this.video.currentTime >= t1 || this.video.ended ? resolve() : requestAnimationFrame(check));
       check();
     });
-    this.pause();
+    this.pause(); this.autoStop = auto;
     rec.stop();
     await stopped;
     return new Blob(chunks, { type: type.split(';')[0] });

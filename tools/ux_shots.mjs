@@ -20,4 +20,11 @@ await p.click('[data-ph="impact"]'); await p.waitForTimeout(900);
 await p.screenshot({ path: `${out}/fs-impact.png` });
 await p.click('#skel'); await p.waitForTimeout(400);
 await p.screenshot({ path: `${out}/fs-impact-skel.png` });
+// Arrêt automatique : on lance 3 images avant l'impact, la vidéo doit se figer sur l'impact.
+await p.click('#skel'); await p.click('[data-ph="impact"]'); await p.waitForTimeout(500);
+for (let k = 0; k < 3; k++) { await p.click('#prev'); await p.waitForTimeout(250); }
+await p.click('#play'); await p.waitForTimeout(1000);
+const hold = await p.evaluate(() => ({ paused: document.querySelector('#vd').paused, btn: document.querySelector('#play').textContent }));
+console.log('arrêt automatique :', JSON.stringify(hold));
+await p.screenshot({ path: `${out}/fs-hold.png` });
 console.log(errs.length ? errs : 'ok'); await b.close();

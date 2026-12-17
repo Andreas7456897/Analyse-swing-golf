@@ -278,7 +278,8 @@ async function result(id) {
     </div>
     <p class="legend small muted" aria-hidden="true"><span class="dot bad">✕</span>à corriger <span class="dot warn">!</span>à surveiller <span class="dot ok">✓</span>bien</p>
     <details class="legend-live"><summary>Lire la vidéo : vert = bien, orange = à surveiller, rouge = à corriger</summary>
-      <p>Touche la vidéo pour l’agrandir. À chaque phase, les parties du corps qui comptent s’allument avec une étiquette (« Bras avant ✓ »).</p>
+      <p>Touche la vidéo pour l’agrandir. En lecture, la vidéo s’arrête un instant à l’adresse, au sommet, à l’impact et au finish. À chaque phase, les parties du corps qui comptent s’allument avec une étiquette (« Bras avant ✓ »).</p>
+      <p>Pour les angles, le chiffre est le tien ; l’éventail vert montre la zone visée et les pointillés verts la position la plus proche à atteindre. Zone « visée » = mesurée sur de bons joueurs (CaddieSet) ; zone « estimée » = repère de l’app, à calibrer.</p>
       <p>Les pointillés montrent ta position à l’adresse (tête, bassin${a.view === 'dtl' ? ', buste' : ''}). Ils changent de couleur en direct : vert si tu restes dans la zone, orange à la limite, rouge si tu en sors.</p>
       <p>Trace des mains : bleu à la montée${a.view === 'dtl' ? ', puis vert ou rouge à la descente (rouge = les mains partent vers la balle trop tôt)' : ', violet à la descente'}.</p></details>
     <details class="adjust" ${a.eventConfidence < 0.6 ? 'open' : ''}><summary>Une phase tombe au mauvais moment ?</summary>
@@ -321,10 +322,11 @@ async function result(id) {
   let wasPaused = null;
   player.onFrame = (i) => {
     scrub.value = Math.round((video.currentTime / video.duration) * 1000);
-    if (wasPaused !== video.paused) {
-      wasPaused = video.paused;
-      playBtn.textContent = video.paused ? '▶' : '❚❚';
-      playBtn.setAttribute('aria-label', video.paused ? 'Lecture' : 'Pause');
+    const paused = !player.playing;
+    if (wasPaused !== paused) {
+      wasPaused = paused;
+      playBtn.textContent = paused ? '▶' : '❚❚';
+      playBtn.setAttribute('aria-label', paused ? 'Lecture' : 'Pause');
     }
     const ph = PHASES.find((p) => a.events[p.id] === i);
     if (ph) $app.querySelectorAll('[data-ph]').forEach((b) => {
@@ -350,7 +352,7 @@ async function result(id) {
   };
   const resetBtn = document.getElementById('resetph');
   if (resetBtn) resetBtn.onclick = async () => { await reanalyze(a, { manual: {} }); toast('Phases automatiques rétablies'); render(); };
-  playBtn.onclick = () => (video.paused ? player.play(rate) : player.pause());
+  playBtn.onclick = () => (player.playing ? player.pause() : player.play(rate));
   // Squelette complet (facultatif, retenu d'une analyse à l'autre).
   const skel = document.getElementById('skel');
   const setSkel = (on) => { player.mode = on ? 'full' : 'simple'; skel.setAttribute('aria-pressed', on); localStorage.setItem('skeleton', on ? '1' : ''); player.draw(); };
@@ -373,7 +375,7 @@ async function result(id) {
     rate = rate === 1 ? 0.25 : 1;
     e.currentTarget.textContent = rate === 1 ? 'Normal' : 'Lent';
     e.currentTarget.setAttribute('aria-label', rate === 1 ? 'Vitesse de lecture : normale' : 'Vitesse de lecture : lente');
-    if (!video.paused) player.play(rate);
+    if (player.playing) player.play(rate);
   };
   scrub.oninput = () => player.seekTo((scrub.value / 1000) * video.duration);
   video.onended = () => player.pause();

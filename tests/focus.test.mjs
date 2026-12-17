@@ -27,3 +27,14 @@ test('fadeAt et smoothPath', () => {
   const p = smoothPath([{ x: 0, y: 0 }, { x: 3, y: 0 }, null, { x: 6, y: 0 }], 1);
   assert.equal(p[1].x, 1.5); assert.equal(p[2], null);
 });
+
+test('targetOf et rotateTo : position visée seulement hors zone, dans le bon sens', async () => {
+  const { targetOf, rotateTo } = await import('../web/js/core/focus.js');
+  const t = targetOf({ id: 'trail_knee_top', value: 140, unit: '°', status: 'bad', side: -1, refRange: { p10: 152, p90: 172 } });
+  assert.equal(t.goal, 152);
+  assert.equal(targetOf({ id: 'trail_knee_top', value: 160, unit: '°', status: 'ok', side: 0, refRange: { p10: 152, p90: 172 } }).goal, null);
+  assert.equal(targetOf({ id: 'tempo', value: 3, status: 'ok', refRange: { p10: 2, p90: 4 } }), null);
+  // a au-dessus de b, c à droite (90°) : viser 180° doit pointer vers le bas.
+  const g = rotateTo({ x: 0, y: -1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, 180);
+  assert.ok(Math.abs(Math.sin(g) - 1) < 1e-9);
+});

@@ -57,7 +57,7 @@ export function calloutsFor(metrics, phase, max = 3) {
     // Une seule étiquette par partie du corps (ex. « Tête » une fois).
     .filter((m, i, arr) => arr.findIndex((x) => FOCUS[x.id].name === FOCUS[m.id].name) === i)
     .slice(0, max)
-    .map((m) => ({ id: m.id, status: m.status, text: `${FOCUS[m.id].name} ${STATUS_WORD[m.status]}`, focus: FOCUS[m.id] }));
+    .map((m) => ({ id: m.id, status: m.status, text: `${FOCUS[m.id].name} ${STATUS_WORD[m.status]}`, focus: FOCUS[m.id], target: targetOf(m) }));
 }
 
 /** Opacité d'une étiquette selon la distance (en images) à la phase : pleine sur la phase, puis s'efface. */
@@ -76,4 +76,29 @@ export function smoothPath(pts, half) {
     for (let k = i - half; k <= i + half; k++) { const q = pts[k]; if (q) { sx += q.x; sy += q.y; n++; } }
     return { x: sx / n, y: sy / n };
   });
+}
+
+/**
+ * Position visée pour une mesure d'angle ou d'écart : { value, lo, hi, goal, estimated } ou null.
+ * goal = la borne la plus proche quand on est hors zone (null si on est dans la zone).
+ * Seulement pour les mesures qu'on sait redessiner sur l'image (angles d'articulation,
+ * inclinaison des épaules, écart des pieds).
+ */
+const DRAWABLE = new Set(['lead_arm_midback', 'lead_arm_impact', 'trail_knee_address', 'trail_knee_top',
+  'shoulder_tilt_address', 'shoulder_tilt_impact', 'stance_ratio']);
+export function targetOf(m) {
+  const r = m.refRange;
+  if (!DRAWABLE.has(m.id) || !r || !Number.isFinite(m.value)) return null;
+  const lo = r.lo !== undefined ? r.lo : r.p10, hi = r.hi !== undefined ? r.hi : r.p90;
+  const out = m.status === 'warn' || m.status === 'bad';
+  const goal = !out ? null : m.side < 0 ? lo : hi;
+  return { value: m.value, lo, hi, goal: goal ?? null, unit: m.unit, estimated: !!r.heuristic };
+}
+
+/** Direction (angle en radians, repère de l'écran) d'un segment tourné autour de b pour que l'angle a-b-c vaille `deg`. */
+export function rotateTo(a, b, c, deg) {
+  const base = Math.atan2(a.y - b.y, a.x - b.x);
+  const cur = Math.atan2(c.y - b.y, c.x - b.x);
+  let d = cur - base; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+  return base + Math.sign(d || 1) * (deg * Math.PI) / 180;
 }
