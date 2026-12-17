@@ -3,6 +3,7 @@
 import { PHASES } from './events.js';
 import { fmt } from './coach.js';
 import { clubById } from './reference.js';
+import { scoreSwing } from './score.js';
 
 const VIEW = { face: 'de face', dtl: 'de derrière (down-the-line)' };
 const STATUS = { ok: 'dans la plage', warn: 'un peu hors plage', bad: 'hors plage', none: 'pas de référence', low: 'mesure peu fiable' };
@@ -12,6 +13,8 @@ export function reportText(a) {
   const d = new Date(a.date);
   L.push(`Analyse de swing du ${d.toLocaleDateString('fr-FR')} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
   L.push(`Club : ${clubById(a.club).label}. Vue : ${VIEW[a.view]}. ${a.leftHanded ? 'Gaucher' : 'Droitier'}.${a.good ? ' Marqué comme bon coup.' : ''}`);
+  const sc = scoreSwing(a.metrics);
+  if (sc.global != null) L.push(`Score : ${sc.global}/100 (${sc.groups.filter((g) => g.score != null).map((g) => `${g.label} ${g.score}`).join(', ')}).`);
   L.push('');
   L.push(`Résumé : ${a.feedback.summary}`);
   a.feedback.priorities.forEach((p, i) => {
@@ -26,7 +29,9 @@ export function reportText(a) {
   L.push('Mesures :');
   for (const m of a.metrics) {
     const ph = PHASES.find((p) => p.id === m.phase)?.label || m.phase;
-    const ref = m.refRange ? ` | référence ${m.refRange.p10.toFixed(m.decimals)}–${m.refRange.p90.toFixed(m.decimals)} (${m.refRange.source})` : '';
+    const R = m.refRange, d = m.decimals;
+    const ref = !R ? '' : !R.heuristic ? ` | référence ${R.p10.toFixed(d)}–${R.p90.toFixed(d)} (${R.source})`
+      : ` | zone visée estimée ${R.lo != null ? `≥ ${R.lo.toFixed(d)}` : ''}${R.lo != null && R.hi != null ? ' et ' : ''}${R.hi != null ? `≤ ${R.hi.toFixed(d)}` : ''} (à calibrer)`;
     L.push(`  - [${ph}] ${m.label} : ${fmt(m)} (${STATUS[m.status] || m.status})${ref}`);
   }
   if (a.trackman && Object.keys(a.trackman).length) {

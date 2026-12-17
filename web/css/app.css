@@ -217,3 +217,36 @@ details.card[open] summary::after { content: "－"; }
 html { -webkit-text-size-adjust: 100%; }
 /* Mode PWA (écran d'accueil) : un peu plus d'air sous la barre d'état. */
 @media (display-mode: standalone) { body { padding-top: calc(var(--safe-t) + 12px); } }
+
+/* Recalage manuel des phases */
+.adjust { margin: 10px 0 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.adjust summary { cursor: pointer; font-weight: 600; font-size: 15px; min-height: 28px; }
+.adjust p { margin: 8px 0; }
+.adjust-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.adjust-row .btn { width: auto; flex: 1 1 auto; }
+
+/* Score */
+.score-card .score-top { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+.score-ring { flex: 0 0 auto; width: 78px; height: 78px; border-radius: 50%; display: flex; align-items: baseline; justify-content: center; padding-top: 22px; border: 5px solid var(--line); font-weight: 800; }
+.score-ring span { font-size: 28px; line-height: 1; } .score-ring small { font-size: 11px; color: var(--muted); margin-left: 1px; }
+.score-ring.ok { border-color: var(--ok); } .score-ring.warn { border-color: var(--warn); } .score-ring.bad { border-color: var(--bad); }
+.score-word { font-size: 20px; font-weight: 800; margin: 0; }
+.score-row { border-top: 1px solid var(--line); }
+.score-row summary { display: grid; grid-template-columns: 1fr 90px 32px; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; list-style: none; }
+.score-row summary::-webkit-details-marker { display: none; }
+.sr-label { font-weight: 600; font-size: 15px; }
+.sr-bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.sr-bar span { display: block; height: 100%; border-radius: 99px; }
+.sr-bar .ok { background: var(--ok); } .sr-bar .warn { background: var(--warn); } .sr-bar .bad { background: var(--bad); }
+.sr-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sr-items { margin: 0 0 10px; padding-left: 4px; list-style: none; font-size: 14px; }
+.sr-items li { margin: 4px 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+/* Mini-analyse et fiche d'une mesure */
+.mini { margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(242, 193, 78, 0.10); border-left: 3px solid var(--warn); font-size: 14px; }
+.mini.bad { background: rgba(242, 109, 91, 0.10); border-left-color: var(--bad); }
+.mini p { margin: 0 0 6px; } .mini p:last-child { margin: 0; }
+.explain { margin-top: 6px; font-size: 14px; }
+.explain summary { color: var(--accent, #7BD389); cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 600; }
+.explain p { margin: 6px 0; }
+.metric > .mini, .metric > .explain { grid-column: 1 / -1; }
+.legend-live { margin: 4px 0 0; font-size: 12px; line-height: 1.4; }

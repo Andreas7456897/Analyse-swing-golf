@@ -27,6 +27,13 @@ await page.screenshot({ path: `${out}/5-mesures.png`, fullPage: true });
 await page.click('[data-ph="top"]');
 await page.waitForTimeout(800);
 await page.screenshot({ path: `${out}/6-sommet.png` });
+// Recalage manuel : on avance de 2 images et on replace le sommet.
+await page.click('.adjust summary');
+await page.click('#next'); await page.waitForTimeout(300); await page.click('#next'); await page.waitForTimeout(300);
+await page.click('#setph');
+await page.waitForTimeout(1500);
+await page.screenshot({ path: `${out}/6b-recale.png`, fullPage: true });
+if (!(await page.$('#resetph'))) errors.push('recalage manuel : bouton « revenir » absent');
 await page.click('[data-tab="more"]');
 await page.waitForTimeout(500);
 await page.screenshot({ path: `${out}/7-plus.png`, fullPage: true });

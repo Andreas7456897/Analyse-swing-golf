@@ -212,7 +212,7 @@ export function coach(metrics, ctx) {
   const strengths = metrics
     .filter((m) => m.status === 'ok')
     .slice(0, 3)
-    .map((m) => `${m.label} : ${fmt(m)}, dans la plage de référence.`);
+    .map((m) => `${m.label} : ${fmt(m)}, ${m.refRange?.heuristic ? 'dans la zone visée' : 'dans la plage de référence'}.`);
 
   const notes = trackmanNotes(ctx.trackman, ctx.clubGroup, ctx.leftHanded);
   let summary;

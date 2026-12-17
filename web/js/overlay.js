@@ -2,9 +2,12 @@
 
 import { LM } from './core/signal.js';
 import { PHASES } from './core/events.js';
+import { liveChecks } from './core/live.js';
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
-const C = { bone: 'rgba(255,255,255,0.85)', joint: '#7BD389', ref: '#F2C14E', back: '#7DB7F0', down: '#F26D5B', text: '#fff' };
+const C = { bone: 'rgba(255,255,255,0.85)', joint: '#7BD389', ref: 'rgba(255,255,255,0.7)', back: '#7DB7F0', down: '#C9A7F5', text: '#fff' };
+// Couleur d'un contrôle en direct : vert = dans la zone, orange = limite, rouge = hors zone.
+const ST = { ok: '#7BD389', warn: '#F2C14E', bad: '#F26D5B' };
 
 export class AnnotatedPlayer {
   /**
@@ -12,6 +15,7 @@ export class AnnotatedPlayer {
    */
   constructor(canvas, video, analysis) {
     this.canvas = canvas; this.video = video; this.a = analysis;
+    this.live = liveChecks(analysis.pose.frames, analysis.events, analysis.view, analysis.pose.width || 1, analysis.pose.height || 1);
     this.ctx = canvas.getContext('2d');
     this.raf = null;
     this.onFrame = null;
@@ -64,22 +68,33 @@ export class AnnotatedPlayer {
 
     // Repères figés à l'adresse.
     const a = frames[ev.address];
+    // Chaque repère prend en direct la couleur du contrôle correspondant (blanc hors swing).
+    const L = this.live[i] || {};
+    const col = (k) => ST[L[k]] || C.ref;
     if (a) {
-      ctx.setLineDash([8 * s, 6 * s]); ctx.strokeStyle = C.ref; ctx.lineWidth = 2.2 * s;
+      ctx.setLineDash([8 * s, 6 * s]); ctx.lineWidth = 2.6 * s;
       const hip = mid(this.pt(a, LM.lHip), this.pt(a, LM.rHip));
       const sh = mid(this.pt(a, LM.lShoulder), this.pt(a, LM.rShoulder));
       const head = this.pt(a, LM.nose);
       if (this.a.view === 'dtl') {
         // Ligne de colonne prolongée + ligne des fesses (hanche arrière, verticale).
         const k = 1.6;
+        ctx.strokeStyle = col('spine');
         line(ctx, hip.x - (sh.x - hip.x) * 0.3, hip.y - (sh.y - hip.y) * 0.3, hip.x + (sh.x - hip.x) * k, hip.y + (sh.y - hip.y) * k);
         const ball = Math.sign(mid(this.pt(a, LM.lWrist), this.pt(a, LM.rWrist)).x - hip.x) || 1;
         const backX = hip.x - ball * 0.12 * Math.hypot(sh.x - hip.x, sh.y - hip.y);
+        ctx.strokeStyle = col('hip');
         line(ctx, backX, hip.y - canvas.height * 0.12, backX, hip.y + canvas.height * 0.25);
+        // Hauteur de tête : ligne horizontale au sommet du crâne à l'adresse.
+        ctx.strokeStyle = col('head');
+        line(ctx, head.x - 0.08 * canvas.height, head.y - 0.045 * canvas.height, head.x + 0.08 * canvas.height, head.y - 0.045 * canvas.height);
       } else {
+        ctx.strokeStyle = col('head');
         line(ctx, head.x, head.y - canvas.height * 0.1, head.x, head.y + canvas.height * 0.15);
+        ctx.strokeStyle = col('hip');
         line(ctx, hip.x, hip.y - canvas.height * 0.12, hip.x, hip.y + canvas.height * 0.3);
       }
+      ctx.strokeStyle = col('head');
       ctx.beginPath(); ctx.arc(head.x, head.y, 0.045 * canvas.height, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -89,7 +104,8 @@ export class AnnotatedPlayer {
     for (let j = from + 1; j <= to; j++) {
       const p = handPt(this, frames[j - 1]), q = handPt(this, frames[j]);
       if (!p || !q) continue;
-      ctx.strokeStyle = j <= ev.top ? C.back : C.down; ctx.lineWidth = 3 * s;
+      // Montée en bleu ; descente colorée selon le chemin (vue de derrière), sinon violet.
+      ctx.strokeStyle = j <= ev.top ? C.back : ST[this.live[j]?.path] || C.down; ctx.lineWidth = 3.4 * s;
       line(ctx, p.x, p.y, q.x, q.y);
     }
 

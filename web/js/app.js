@@ -3,6 +3,8 @@
 import { analyzeSwing } from './core/analyze.js';
 import { PHASES } from './core/events.js';
 import { CLUBS, clubById } from './core/reference.js';
+import { scoreSwing, scoreWord } from './core/score.js';
+import { explainMetric } from './core/explain.js';
 import { fmt } from './core/coach.js';
 import { TM_FIELDS } from './core/trackman.js';
 import { reportText, sheetRow } from './core/report.js';
@@ -245,6 +247,7 @@ async function result(id) {
   for (const m of a.metrics) if (rank[m.status] > (rank[worstByPhase[m.phase]] || 0)) worstByPhase[m.phase] = m.status;
   const tab = sessionStorage.getItem('tab') || 'coach';
   const d = new Date(a.date);
+  let selPh = sessionStorage.getItem(`selph_${a.id}`) || a.feedback.priorities[0]?.phase || 'impact';
   $app.innerHTML = `
     <h1 class="sr-only">Analyse du swing : ${esc(clubById(a.club).label)}, ${VIEW_LABEL[a.view].toLowerCase()}</h1>
     <div class="player"><canvas id="cv" role="img" aria-label="Vidéo de ton swing avec les lignes d'analyse"></canvas><video id="vd" muted playsinline preload="auto"></video>
@@ -258,6 +261,12 @@ async function result(id) {
     </div>
     <div class="phases" role="group" aria-label="Aller à une phase du swing">${PHASES.map((p) => `<button data-ph="${p.id}" class="has-${st(worstByPhase[p.id])}" aria-pressed="false" aria-label="${p.label}${worstByPhase[p.id] ? ` : ${PHASE_STATUS[worstByPhase[p.id]]}` : ''}"><span class="dot" aria-hidden="true"></span>${p.label}</button>`).join('')}</div>
     <p class="legend small muted" aria-hidden="true"><span class="dot bad"></span>à corriger <span class="dot warn"></span>à surveiller <span class="dot ok"></span>bien</p>
+    <p class="small muted legend-live">Sur la vidéo, les lignes pointillées (tête, bassin${a.view === 'dtl' ? ', buste' : ''}) passent au vert, orange ou rouge en direct selon ta position par rapport à l'adresse. Trace des mains : bleu à la montée${a.view === 'dtl' ? ', puis vert ou rouge en descente selon le chemin (rouge = over-the-top)' : ', violet à la descente'}.</p>
+    <details class="adjust" ${a.eventConfidence < 0.6 ? 'open' : ''}><summary>Une phase tombe au mauvais moment ?</summary>
+      <p class="small muted">Touche la phase ci-dessus, avance image par image avec ‹ ›, puis place-la ici. Les mesures et le coach sont recalculés.</p>
+      <div class="adjust-row"><button class="btn secondary" id="setph">Placer « ${phaseLabel(selPh)} » ici</button>
+      ${a.manual && Object.keys(a.manual).length ? '<button class="link-btn" id="resetph">Revenir aux phases automatiques</button>' : ''}</div>
+    </details>
     <div class="tabs"><div class="segmented" role="tablist" aria-label="Détail de l'analyse">
       ${[['coach', 'Coach'], ['metrics', 'Mesures'], ['more', 'Plus']].map(([k, l]) => `<button role="tab" data-tab="${k}" aria-controls="panel" aria-selected="${k === tab}" aria-pressed="${k === tab}">${l}</button>`).join('')}
     </div></div>
@@ -279,7 +288,7 @@ async function result(id) {
   $app.querySelectorAll('[role="tab"]').forEach((b) => b.onclick = () => show(b.dataset.tab));
   show(tab);
 
-  if (!blob) { document.querySelector('.player').innerHTML = '<p class="muted" style="padding:20px">La vidéo n’est pas sur cet iPhone (analyse importée ou supprimée). Le feedback et les mesures restent disponibles ci-dessous.</p>'; document.querySelector('.controls').remove(); return; }
+  if (!blob) { document.querySelector('.player').innerHTML = '<p class="muted" style="padding:20px">La vidéo n’est pas sur cet iPhone (analyse importée ou supprimée). Le feedback et les mesures restent disponibles ci-dessous.</p>'; document.querySelector('.controls').remove(); document.querySelector('.adjust')?.remove(); return; }
   const video = document.getElementById('vd');
   video.src = URL.createObjectURL(blob);
   await new Promise((r) => { video.onloadeddata = r; });
@@ -302,7 +311,21 @@ async function result(id) {
       if (on) b.parentElement.scrollTo({ left: b.offsetLeft - (b.parentElement.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
     });
   };
-  $app.querySelectorAll('[data-ph]').forEach((b) => b.onclick = () => jump(b.dataset.ph));
+  $app.querySelectorAll('[data-ph]').forEach((b) => b.onclick = () => {
+    selPh = b.dataset.ph; sessionStorage.setItem(`selph_${a.id}`, selPh);
+    document.getElementById('setph').textContent = `Placer « ${phaseLabel(selPh)} » ici`;
+    jump(selPh);
+  });
+  document.getElementById('setph').onclick = async () => {
+    const idx = player.indexAt(player.currentTime);
+    try {
+      await reanalyze(a, { manual: { ...(a.manual || {}), [selPh]: idx } });
+      sessionStorage.setItem(`selph_${a.id}`, selPh); sessionStorage.setItem('jumpto', selPh);
+      toast(`« ${phaseLabel(selPh)} » recalé, analyse mise à jour`); render();
+    } catch (e) { toast(e.message, 4000); }
+  };
+  const resetBtn = document.getElementById('resetph');
+  if (resetBtn) resetBtn.onclick = async () => { await reanalyze(a, { manual: {} }); toast('Phases automatiques rétablies'); render(); };
   playBtn.onclick = () => (video.paused ? player.play(rate) : player.pause());
   document.getElementById('prev').onclick = () => player.step(-1);
   document.getElementById('next').onclick = () => player.step(1);
@@ -314,7 +337,18 @@ async function result(id) {
   };
   scrub.oninput = () => player.seekTo((scrub.value / 1000) * video.duration);
   video.onended = () => player.pause();
-  await jump(a.feedback.priorities[0]?.phase || 'impact');
+  const jt = sessionStorage.getItem('jumpto'); sessionStorage.removeItem('jumpto');
+  await jump(jt || a.feedback.priorities[0]?.phase || 'impact');
+}
+
+// Relance le calcul (sans relire la vidéo) avec des réglages corrigés : club, vue, vitesse, phases.
+async function reanalyze(a, patch = {}) {
+  const [refs, history, eventModel] = await Promise.all([refsPromise, store.listAnalyses(), modelPromise]);
+  const next = { club: a.club, view: a.view, speed: a.speed || 1, trackman: a.trackman || null, manual: a.manual || {}, ...patch };
+  const r = analyzeSwing({ ...a.pose, speed: next.speed, view: next.view, club: next.club, leftHanded: a.leftHanded, trackman: next.trackman, refs, history: history.filter((h) => h.id !== a.id), eventModel, manual: next.manual });
+  Object.assign(a, { club: next.club, speed: next.speed, view: r.view, trackman: next.trackman, manual: next.manual, events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings });
+  await store.saveAnalysis(a);
+  return a;
 }
 
 const PHASE_STATUS = { bad: 'un point à corriger', warn: 'un point à surveiller', ok: 'bien' };
@@ -328,6 +362,7 @@ function coachHtml(a) {
       ${a.warnings.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : '';
   return `
     ${lowConf ? warn : ''}
+    ${scoreHtml(a)}
     <div class="card coach-sum"><p class="eyebrow">Le mot du coach</p><p class="summary">${esc(f.summary)}</p>
       ${f.strengths.length ? `<p class="small muted" style="margin:12px 0 0">Ce qui va bien</p><ul class="list-check">${f.strengths.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>
     ${f.priorities.length ? `<h2>${f.priorities.length > 1 ? `Tes ${f.priorities.length} priorités` : 'Ta priorité'}</h2>
@@ -345,6 +380,31 @@ function coachHtml(a) {
       </article>`).join('')}
     ${f.notes.length ? `<div class="card"><h3>Ce que dit le Trackman</h3>${f.notes.map((n) => `<p>${esc(n)}</p>`).join('')}</div>` : ''}
     ${lowConf ? '' : warn}`;
+}
+
+// Texte du repère : plage sourcée « a à b », ou zone visée estimée (souvent ouverte d'un côté).
+function refText(r, d) {
+  if (!r.heuristic) return `Repère : ${r.p10.toFixed(d)} à ${r.p90.toFixed(d)}`;
+  if (r.lo != null && r.hi != null) return `Zone visée (estimée) : ${r.lo.toFixed(d)} à ${r.hi.toFixed(d)}`;
+  return r.lo != null ? `Zone visée (estimée) : au moins ${r.lo.toFixed(d)}` : `Zone visée (estimée) : au plus ${r.hi.toFixed(d)}`;
+}
+const scoreClass = (s) => (s == null ? 'none' : s >= 70 ? 'ok' : s >= 50 ? 'warn' : 'bad');
+function scoreHtml(a) {
+  const sc = scoreSwing(a.metrics);
+  const groups = sc.groups.filter((g) => g.items.length);
+  return `<section class="card score-card" aria-label="Score du swing">
+    <div class="score-top">
+      <div class="score-ring ${scoreClass(sc.global)}" role="img" aria-label="${sc.global == null ? 'Pas de score' : `Score ${sc.global} sur 100`}"><span>${sc.global ?? '–'}</span><small>/100</small></div>
+      <div><p class="eyebrow">Score du swing</p><p class="score-word">${sc.global == null ? 'Pas assez de mesures fiables' : scoreWord(sc.global)}</p>
+      <p class="small muted" style="margin:2px 0 0">Calculé sur ${sc.n} mesure${sc.n > 1 ? 's' : ''} de cette vue. Sert à suivre tes progrès, pas à te comparer à un pro.</p></div>
+    </div>
+    ${groups.map((g) => `<details class="score-row"><summary><span class="sr-label">${esc(g.label)}</span>
+        <span class="sr-bar" aria-hidden="true"><span class="${scoreClass(g.score)}" style="width:${g.score ?? 0}%"></span></span>
+        <span class="sr-val">${g.score ?? '–'}</span></summary>
+        <ul class="sr-items">${g.items.map((i) => `<li><span class="st ${st(i.status)}" aria-hidden="true"></span>${esc(i.label)} <span class="muted">· ${i.pts == null ? (i.status === 'low' ? 'peu fiable, non compté' : 'pas de repère, non compté') : `${i.pts} pts`}${i.heuristic ? ' · repère estimé' : ''}</span></li>`).join('')}
+        ${g.id === 'downswing' ? '<li class="muted">Le lag (angle entre l’avant-bras et le club) demande de suivre le club : pas encore mesuré.</li>' : ''}</ul></details>`).join('')}
+    <p class="small muted" style="margin:8px 0 0">Dans la plage = 100 pts, un peu hors plage = 60, hors plage = 25. Touche une phase pour le détail.</p>
+  </section>`;
 }
 
 function metricsHtml(a) {
@@ -371,9 +431,18 @@ function metricsHtml(a) {
       const unit = m.unit === ':1' ? '' : ` ${esc(m.unit)}`;
       return `<div class="metric">
         <span class="m-label">${esc(m.label)}</span><span class="val">${esc(fmt(m))}</span>${bar}
-        <span class="sub"><span class="st-t ${st(m.status)}"><span class="st ${st(m.status)}" aria-hidden="true"></span>${STATUS_SHORT[m.status] || ''}</span>${r ? ` · Repère : ${r.p10.toFixed(m.decimals)} à ${r.p90.toFixed(m.decimals)}${unit}` : ''}${m.personal ? ` · Ton habitude : ${m.personal.p50.toFixed(m.decimals)}` : ''}</span>
-        ${m.help ? `<span class="help">${esc(m.help)}</span>` : ''}
-        ${r ? `<span class="src">Source : ${esc(r.source)}</span>` : ''}</div>`;
+        <span class="sub"><span class="st-t ${st(m.status)}"><span class="st ${st(m.status)}" aria-hidden="true"></span>${STATUS_SHORT[m.status] || ''}</span>${r ? ` · ${refText(r, m.decimals)}${unit}` : ''}${m.personal ? ` · Ton habitude : ${m.personal.p50.toFixed(m.decimals)}` : ''}</span>
+        ${(() => {
+          const x = explainMetric(m);
+          const out = m.status === 'warn' || m.status === 'bad';
+          return `${out ? `<div class="mini ${st(m.status)}"><p>${esc(x.verdict)}</p>${x.tip ? `<p><b>À travailler :</b> ${esc(x.tip)}</p>` : ''}</div>` : ''}
+          <details class="explain"><summary>Comprendre cette mesure</summary>
+            ${x.what ? `<p><b>Ce que c’est :</b> ${esc(x.what)}${x.unit ? ` Mesuré ${esc(x.unit)}.` : ''}</p>` : ''}
+            ${x.why ? `<p><b>Pourquoi ça compte :</b> ${esc(x.why)}</p>` : ''}
+            ${out ? '' : `<p><b>Ton cas :</b> ${esc(x.verdict)}</p>`}
+            ${r ? `<p class="src">Source : ${esc(r.source)}</p>` : ''}
+          </details>`;
+        })()}</div>`;
     }).join('')}</section>`).join('')}`;
 }
 const goodLabel = (good) => (good ? '★ Bon coup (repère perso)' : '☆ Marquer comme bon coup');
@@ -414,11 +483,8 @@ function bindMore(a, blob) {
   $app.querySelectorAll('#panel [data-view]').forEach((b) => b.onclick = () => { edit.view = b.dataset.view; $app.querySelectorAll('#panel [data-view]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
   $app.querySelectorAll('#panel [data-speed]').forEach((b) => b.onclick = () => { edit.speed = Number(b.dataset.speed); $app.querySelectorAll('#panel [data-speed]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
   document.getElementById('recompute').onclick = async () => {
-    const [refs, history, eventModel] = await Promise.all([refsPromise, store.listAnalyses(), modelPromise]);
     const tm = Object.keys(edit.trackman).length ? edit.trackman : null;
-    const r = analyzeSwing({ ...a.pose, speed: edit.speed, view: edit.view, club: edit.club, leftHanded: a.leftHanded, trackman: tm, refs, history: history.filter((h) => h.id !== a.id), eventModel });
-    Object.assign(a, { club: edit.club, speed: edit.speed, view: r.view, trackman: tm, events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings });
-    await store.saveAnalysis(a);
+    await reanalyze(a, { club: edit.club, speed: edit.speed, view: edit.view, trackman: tm });
     sessionStorage.setItem('tab', 'coach');
     toast('Analyse recalculée'); render();
   };
@@ -480,9 +546,13 @@ async function history() {
     <a class="btn" href="#/new">Analyser un swing</a></div>`; return; }
   const clubs = [...new Set(all.map((a) => a.club))];
   const club = sessionStorage.getItem('hclub') && clubs.includes(sessionStorage.getItem('hclub')) ? sessionStorage.getItem('hclub') : clubs[0];
-  const list = all.filter((a) => a.club === club);
+  // Le score global est suivi comme une mesure de plus.
+  const list = all.filter((a) => a.club === club).map((a) => {
+    const g = scoreSwing(a.metrics).global;
+    return g == null ? a : { ...a, metrics: [{ id: 'score', label: 'Score du swing', value: g, unit: '/100', decimals: 0, view: a.view, phase: 'impact' }, ...a.metrics] };
+  });
   const metricIds = [...new Map(list.flatMap((a) => a.metrics.map((m) => [m.id, m]))).values()];
-  const mid = sessionStorage.getItem('hmetric') && metricIds.some((m) => m.id === sessionStorage.getItem('hmetric')) ? sessionStorage.getItem('hmetric') : 'tempo';
+  const mid = sessionStorage.getItem('hmetric') && metricIds.some((m) => m.id === sessionStorage.getItem('hmetric')) ? sessionStorage.getItem('hmetric') : (metricIds.some((m) => m.id === 'score') ? 'score' : 'tempo');
   $app.innerHTML = `
     <h1>Progrès</h1>
     <p class="muted">Choisis un club, puis la mesure à suivre.</p>
