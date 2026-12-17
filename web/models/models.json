@@ -1,0 +1,4 @@
+{
+  "_doc": "Modèles facultatifs installés. club : null tant que models/club.onnx n'est pas ajouté (voir docs/entrainement-club.md).",
+  "club": null
+}

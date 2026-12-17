@@ -3,11 +3,14 @@
 import { LM } from './core/signal.js';
 import { PHASES } from './core/events.js';
 import { liveChecks } from './core/live.js';
+import { clubAt } from './core/club-track.js';
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
 const C = { bone: 'rgba(255,255,255,0.85)', joint: '#7BD389', ref: 'rgba(255,255,255,0.7)', back: '#7DB7F0', down: '#C9A7F5', text: '#fff' };
 // Couleur d'un contrôle en direct : vert = dans la zone, orange = limite, rouge = hors zone.
 const ST = { ok: '#7BD389', warn: '#F2C14E', bad: '#F26D5B' };
+// Club : shaft et trace de la tête (jaune à la montée, orange à la descente).
+const CL = { shaft: '#FFD166', back: '#FFE29A', down: '#FF8C42', plane: 'rgba(255,209,102,0.75)' };
 
 export class AnnotatedPlayer {
   /**
@@ -17,6 +20,10 @@ export class AnnotatedPlayer {
     this.canvas = canvas; this.video = video; this.a = analysis;
     this.live = liveChecks(analysis.pose.frames, analysis.events, analysis.view, analysis.pose.width || 1, analysis.pose.height || 1);
     this.ctx = canvas.getContext('2d');
+    // Tracé du club, seulement si la tête a été trouvée sur une bonne partie du swing.
+    const ct = analysis.clubTrack;
+    this.club = ct && ct.found >= Math.max(8, 0.4 * ct.n) ? ct : null;
+    if (this.club) { const ts = this.club.times; this.clubDt = 2.5 * (ts[ts.length - 1] - ts[0]) / Math.max(1, ts.length - 1); }
     this.raf = null;
     this.onFrame = null;
     const resize = () => {
@@ -110,6 +117,8 @@ export class AnnotatedPlayer {
       line(ctx, p.x, p.y, q.x, q.y);
     }
 
+    if (this.club) this.drawClub(i);
+
     // Squelette.
     if (f) {
       ctx.strokeStyle = C.bone; ctx.lineWidth = 3 * s;
@@ -136,6 +145,43 @@ export class AnnotatedPlayer {
       ctx.fillStyle = C.text; ctx.fillText(label, 20 * s, canvas.height - 19 * s);
     }
     this.onFrame?.(i);
+  }
+
+  drawClub(i) {
+    const { ctx, canvas } = this;
+    const s = canvas.width / 400;
+    const ct = this.club, ev = this.a.events, frames = this.a.pose.frames, times = this.a.pose.times;
+    const t = this.currentTime, tTop = times[ev.top];
+    const P = (h) => ({ x: h[0] * canvas.width, y: h[1] * canvas.height });
+    // Plan du shaft à l'adresse (vue de derrière) : prolongement du shaft, de la tête de club vers le haut.
+    if (this.a.view === 'dtl') {
+      const h0 = clubAt(ct, times[ev.address], this.clubDt), m0 = handPt(this, frames[ev.address]);
+      if (h0 && m0) {
+        const p0 = { x: h0.x * canvas.width, y: h0.y * canvas.height };
+        ctx.setLineDash([10 * s, 7 * s]); ctx.lineWidth = 2.2 * s; ctx.strokeStyle = CL.plane;
+        line(ctx, p0.x, p0.y, p0.x + (m0.x - p0.x) * 2.6, p0.y + (m0.y - p0.y) * 2.6);
+        ctx.setLineDash([]);
+      }
+    }
+    // Trace de la tête de club depuis l'adresse.
+    ctx.lineWidth = 2.6 * s;
+    for (let k = 1; k < ct.times.length && ct.times[k] <= t + 1e-3; k++) {
+      const a = ct.head[k - 1], b = ct.head[k];
+      if (!a || !b || ct.times[k] - ct.times[k - 1] > this.clubDt) continue;
+      ctx.strokeStyle = ct.times[k] <= tTop ? CL.back : CL.down;
+      ctx.globalAlpha = Math.min(1, 0.45 + Math.min(a[2], b[2]));
+      const p = P(a), q = P(b); line(ctx, p.x, p.y, q.x, q.y);
+    }
+    ctx.globalAlpha = 1;
+    // Shaft à l'instant affiché : des mains à la tête de club.
+    const h = clubAt(ct, t, this.clubDt), m = handPt(this, frames[i]);
+    if (h && m && t >= ct.times[0] - this.clubDt && t <= ct.times[ct.times.length - 1] + this.clubDt) {
+      const p = { x: h.x * canvas.width, y: h.y * canvas.height };
+      ctx.strokeStyle = CL.shaft; ctx.lineWidth = 3.2 * s; ctx.globalAlpha = h.c < 0.3 ? 0.55 : 1;
+      line(ctx, m.x, m.y, p.x, p.y);
+      ctx.fillStyle = CL.shaft; ctx.beginPath(); ctx.arc(p.x, p.y, 5 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
   }
 
   play(rate = 1) {

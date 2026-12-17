@@ -9,6 +9,7 @@ import { fmt } from './core/coach.js';
 import { TM_FIELDS } from './core/trackman.js';
 import { reportText, sheetRow } from './core/report.js';
 import { loadVideo, extractPoses, thumbnail, loadLandmarker, releaseVideo } from './pose-browser.js';
+import { clubModelAvailable, detectClub } from './club-browser.js';
 import { AnnotatedPlayer } from './overlay.js';
 import * as store from './store.js';
 import * as drive from './drive.js';
@@ -218,13 +219,18 @@ async function analyzing() {
     const [refs, leftHanded, history, eventModel] = await Promise.all([refsPromise, store.getSetting('leftHanded', false), store.listAnalyses(), modelPromise]);
     const tm = Object.keys(draft.trackman).length ? { ...draft.trackman } : null;
     const r = analyzeSwing({ ...pose, speed: draft.speed, view: draft.view, club: draft.club, leftHanded, trackman: tm, refs, history, eventModel });
+    // Tête de club (si le modèle est installé) : facultatif, une erreur ici ne bloque pas l'analyse.
+    let clubTrack = null;
+    if (await clubModelAvailable()) {
+      try { clubTrack = await detectClub(video, pose, r.events, { onProgress: (f) => setPct(92 + f * 7) }); } catch (e) { console.warn('Club non détecté', e); }
+    }
     const id = `${Date.now().toString(36)}`;
     const thumb = await thumbnail(video, pose.times[r.events.impact]);
     releaseVideo(video);
     const a = {
       id, date: new Date().toISOString(), club: draft.club, view: r.view, viewChoice: draft.view, speed: draft.speed, slowGuess: r.slowGuess, leftHanded: r.leftHanded, good: false,
       events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings,
-      trackman: tm, pose: { frames: pose.frames, times: pose.times, fps: pose.fps, width: pose.width, height: pose.height }, thumb,
+      trackman: tm, pose: { frames: pose.frames, times: pose.times, fps: pose.fps, width: pose.width, height: pose.height }, clubTrack, thumb,
     };
     await store.saveAnalysis(a);
     await store.saveVideo(id, draft.file);

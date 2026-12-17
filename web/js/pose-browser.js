@@ -27,7 +27,7 @@ export function loadLandmarker() {
   return landmarkerPromise;
 }
 
-const seek = (video, t) => new Promise((resolve, reject) => {
+export const seek = (video, t) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => { cleanup(); reject(new Error('La vidéo ne répond pas (seek).')); }, 4000);
   const done = () => { cleanup(); resolve(); };
   const cleanup = () => { clearTimeout(timer); video.removeEventListener('seeked', done); };
@@ -57,7 +57,7 @@ const detectNow = (video, landmarker, mt = null) => {
 
 // Attend que l'image demandée soit vraiment affichée (sur iPhone, l'événement « seeked »
 // arrive parfois avant la nouvelle image). Retourne l'instant exact de l'image, si connu.
-const nextFrame = (video, ms = 250) => new Promise((resolve) => {
+export const nextFrame = (video, ms = 250) => new Promise((resolve) => {
   if (!video.requestVideoFrameCallback) return resolve(null);
   const timer = setTimeout(() => resolve(null), ms);
   video.requestVideoFrameCallback((now, meta) => { clearTimeout(timer); resolve(meta.mediaTime); });
