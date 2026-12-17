@@ -20,6 +20,13 @@ await page.waitForTimeout(4000);
 await page.screenshot({ path: `${out}/3-analyse.png` });
 await page.waitForURL(/#\/result\//, { timeout: 240000 });
 await page.waitForTimeout(2500);
+const info = await page.evaluate(async () => {
+  const store = await import('./js/store.js');
+  const [x] = await store.listAnalyses();
+  const a = await store.getAnalysis(x.id);
+  return { events: a.events, times: Object.fromEntries(Object.entries(a.events).map(([k, i]) => [k, a.pose.times[i]?.toFixed(2)])), n: a.pose.times.length, fps: a.pose.fps, speed: a.speed, conf: a.eventConfidence, tempo: a.metrics.find((m) => m.id === 'tempo')?.value };
+});
+console.log('Analyse :', JSON.stringify(info));
 await page.screenshot({ path: `${out}/4-coach.png`, fullPage: true });
 await page.click('[data-tab="metrics"]');
 await page.waitForTimeout(500);

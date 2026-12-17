@@ -116,8 +116,10 @@ function heuristicEvents(frames, fps) {
   if (peakSpeed < bodyH * 1.5) warnings.push('Mouvement des mains faible : la vidéo contient-elle un swing complet ?');
   // Au sommet, les mains restent un moment presque immobiles (très visible au ralenti) :
   // le sommet retenu est la fin de ce plateau, quand la descente commence vraiment.
+  // Plateau = période continue après le point le plus haut où les mains restent à moins de 3 %
+  // de la taille du corps de ce point (tolère le tremblement des points au ralenti).
   let plateauEnd = chosen.top;
-  for (let j = chosen.top; j < peak; j++) if (hy[j] <= hy[chosen.top] + 0.01 * bodyH) plateauEnd = j;
+  while (plateauEnd + 1 < peak && hy[plateauEnd + 1] <= hy[chosen.top] + 0.03 * bodyH) plateauEnd++;
   // Le club finit de monter pendant que les mains sont déjà presque immobiles : on se place
   // aux 7/10 du plateau (calé à l'œil sur le swing de test et sur un ralenti iPhone).
   const top = Math.round(chosen.top + 0.7 * (plateauEnd - chosen.top));
