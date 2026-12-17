@@ -1,10 +1,10 @@
 // Service worker : l'app fonctionne hors ligne une fois ouverte une première fois.
-const VERSION = 'swing-v0.3.1';
+const VERSION = 'swing-v0.4.0';
 const CORE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png',
   'js/app.js', 'js/overlay.js', 'js/pose-browser.js', 'js/store.js', 'js/ocr.js', 'js/drive.js',
   'js/core/analyze.js', 'js/core/signal.js', 'js/core/events.js', 'js/core/metrics.js', 'js/core/reference.js',
-  'js/core/coach.js', 'js/core/trackman.js', 'js/core/report.js', 'js/core/event-model.js', 'js/core/swing-window.js', 'data/references.json',
+  'js/core/coach.js', 'js/core/trackman.js', 'js/core/report.js', 'js/core/event-model.js', 'js/core/swing-window.js', 'js/core/resample.js', 'js/core/clean.js', 'data/references.json',
 ];
 // Gros fichiers fixes (modèle de pose, moteurs) : mis en cache au premier usage.
 // events.json (modèle de phases, réentraîné de temps en temps) n'en fait pas partie.

@@ -22,8 +22,18 @@ export class AnnotatedPlayer {
       this.draw();
     };
     if (video.readyState >= 1) resize(); else video.addEventListener('loadedmetadata', resize, { once: true });
+    // Instant exact de l'image affichée : sur iPhone, currentTime peut être en avance sur l'image
+    // réellement décodée, ce qui décalait le squelette par rapport au golfeur.
+    this.mediaTime = null;
+    video.addEventListener('seeking', () => { this.mediaTime = null; });
     video.addEventListener('seeked', () => this.draw());
+    if (video.requestVideoFrameCallback) {
+      const tick = (now, meta) => { this.mediaTime = meta.mediaTime; if (video.paused) this.draw(); video.requestVideoFrameCallback(tick); };
+      video.requestVideoFrameCallback(tick);
+    }
   }
+
+  get currentTime() { return this.mediaTime ?? this.video.currentTime; }
 
   // Index de pose le plus proche du temps courant.
   indexAt(t) {
@@ -45,7 +55,7 @@ export class AnnotatedPlayer {
     const { ctx, canvas, video } = this;
     if (!canvas.width) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const i = this.indexAt(video.currentTime);
+    const i = this.indexAt(this.currentTime);
     const frames = this.a.pose.frames;
     const f = frames[i];
     const ev = this.a.events;
@@ -126,7 +136,7 @@ export class AnnotatedPlayer {
   }
 
   step(dir) {
-    const i = this.indexAt(this.video.currentTime) + dir;
+    const i = this.indexAt(this.currentTime) + dir;
     const t = this.a.pose.times[Math.max(0, Math.min(this.a.pose.times.length - 1, i))];
     return this.seekTo(t);
   }

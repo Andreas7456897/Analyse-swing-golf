@@ -114,3 +114,23 @@ test('vidéo longue : la fenêtre du swing est retrouvée', async () => {
   assert.ok(t0 <= 10 + 60 / pose.fps && t1 >= 10 + 180 / pose.fps, `fenêtre ${t0.toFixed(1)}–${t1.toFixed(1)}`);
   assert.ok(t1 - t0 < 20);
 });
+
+test('ralenti non déclaré (×4) : les phases restent trouvées', async () => {
+  const { resampleUniform } = await import('../web/js/core/resample.js');
+  const slow = resampleUniform(pose.frames.map((_, i) => (4 * i) / pose.fps), pose.frames, { minFps: pose.fps, maxFps: pose.fps, maxFrames: 5000 });
+  assert.ok(Math.abs(slow.frames.length - 4 * pose.frames.length) < 8);
+  const f = prepareFrames(slow.frames, pose.width, pose.height);
+  const { frames: ev } = detectEvents(f, slow.fps);
+  assert.ok(ev.top >= 4 * 112 && ev.top <= 4 * 120, `sommet ${ev.top / 4}`);
+  assert.ok(ev.impact >= 4 * 135 && ev.impact <= 4 * 143, `impact ${ev.impact / 4}`);
+  assert.ok(ev.address >= 4 * 50 && ev.address <= 4 * 80, `adresse ${ev.address / 4}`);
+});
+
+test('rééchantillonnage : pas constant, poses interpolées, trous conservés', async () => {
+  const { resampleUniform } = await import('../web/js/core/resample.js');
+  const p = (x) => Array.from({ length: 33 }, () => [x, 0.5, 0, 1]);
+  const r = resampleUniform([0, 0.1, 0.2, 0.3, 1.0, 1.1], [p(0), p(0.1), p(0.2), p(0.3), p(1), p(1.1)]);
+  assert.ok(Math.abs(r.fps - 10) < 0.5);
+  assert.ok(Math.abs(r.frames[1][0][0] - 0.1) < 1e-3);
+  assert.equal(r.frames[6], null); // 0,6 s : trou de 0,7 s, on ne devine pas
+});

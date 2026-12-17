@@ -75,23 +75,63 @@ function heuristicEvents(frames, fps) {
   const f0 = frames[0];
   const bodyH = Math.abs(mid(f0[LM.lAnkle], f0[LM.rAnkle]).y - f0[LM.nose].y) || 1;
 
-  // 1. Pic de vitesse des mains = descente, juste avant l'impact.
-  const peak = argMax(speed);
+  // 1. Pic de vitesse des mains = descente, juste avant l'impact. On ne retient que les mains
+  //    qui descendent : la traversée (mains qui remontent vite) peut aller aussi vite.
+  const downSpeed = speed.map((v, i) => (i > 0 && hy[i] > hy[i - 1] ? v : 0));
+  // Sommet = mains au plus haut avant un pic. On remonte le temps depuis le pic tant que
+  // les mains ne sont pas nettement redescendues : indépendant de la vitesse de la vidéo.
+  const topBefore = (pk) => {
+    let t = pk, j = pk;
+    const limit = Math.max(0, pk - Math.round(20 * fps));
+    while (j > limit) {
+      j--;
+      if (hy[j] < hy[t]) t = j;
+      else if (hy[j] > hy[t] + 0.3 * bodyH) break;
+    }
+    return t;
+  };
+  // Plusieurs pics possibles (ralenti iPhone : avant et après le swing, la vidéo repasse à vitesse
+  // normale et un geste anodin y paraît très rapide). Le swing = la plus grande chute des mains
+  // (sommet -> impact) ; à chute comparable, le premier dans le temps.
+  const maxDown = Math.max(...downSpeed);
+  const gap = Math.max(2, Math.round(0.3 * fps));
+  const cands = [];
+  for (let i = 1; i < n - 1; i++) {
+    if (downSpeed[i] < 0.3 * maxDown || downSpeed[i] < downSpeed[i - 1] || downSpeed[i] < downSpeed[i + 1]) continue;
+    const last = cands[cands.length - 1];
+    if (last && i - last.i < gap) { if (downSpeed[i] > downSpeed[last.i]) cands[cands.length - 1] = { i }; continue; }
+    cands.push({ i });
+  }
+  if (!cands.length) cands.push({ i: argMax(downSpeed) });
+  for (const c of cands) {
+    c.top = topBefore(c.i);
+    c.drop = hy[argMax(hy, c.i, Math.min(n - 1, c.i + Math.round(0.25 * fps)))] - hy[c.top];
+  }
+  const bestDrop = Math.max(...cands.map((c) => c.drop));
+  const chosen = cands.find((c) => c.drop >= 0.6 * bestDrop);
+  const peak = chosen.i;
   const peakSpeed = speed[peak];
   if (peakSpeed < bodyH * 1.5) warnings.push('Mouvement des mains faible : la vidéo contient-elle un swing complet ?');
-
-  // 2. Sommet = mains au plus haut (y minimal) dans les 2 s avant le pic.
-  const top = argMin(hy, Math.max(0, peak - Math.round(2 * fps)), peak);
+  // Au sommet, les mains restent un moment presque immobiles (très visible au ralenti) :
+  // le sommet retenu est la fin de ce plateau, quand la descente commence vraiment.
+  let plateauEnd = chosen.top;
+  for (let j = chosen.top; j < peak; j++) if (hy[j] <= hy[chosen.top] + 0.01 * bodyH) plateauEnd = j;
+  // Le club finit de monter pendant que les mains sont déjà presque immobiles : on se place
+  // aux 7/10 du plateau (calé à l'œil sur le swing de test et sur un ralenti iPhone).
+  const top = Math.round(chosen.top + 0.7 * (plateauEnd - chosen.top));
 
   // 3. Impact = mains au plus bas après le sommet, peu après le pic de vitesse.
-  const impact = argMax(hy, top, Math.min(n - 1, peak + Math.round(0.25 * fps)));
+  //    S : facteur de ralenti apparent (descente d'environ 0,3 s à vitesse réelle), pour adapter les fenêtres.
+  let impact = argMax(hy, top, Math.min(n - 1, peak + Math.round(0.25 * fps)));
+  const S = Math.min(10, Math.max(1, (impact - top) / fps / 0.35));
+  if (S > 1.5) impact = argMax(hy, top, Math.min(n - 1, peak + Math.round(0.25 * fps * S)));
 
   // 4. Adresse : on prend la plus longue période calme dans les 2,5 s avant le sommet
   //    (mains immobiles), puis le dernier instant où les mains sont encore à cette position.
   const calm = peakSpeed * 0.06;
-  const sspeed = smooth1d(speed, Math.max(1, Math.round(0.05 * fps)));
-  const winFrom = Math.max(0, top - Math.round(2.5 * fps));
-  const winTo = Math.max(winFrom, top - Math.round(0.3 * fps));
+  const sspeed = smooth1d(speed, Math.max(1, Math.round(0.05 * fps * S)));
+  const winFrom = Math.max(0, top - Math.round(2.5 * fps * S));
+  const winTo = Math.max(winFrom, top - Math.round(0.3 * fps * S));
   let best = [winFrom, winFrom], runStart = -1;
   for (let i = winFrom; i <= winTo + 1; i++) {
     const isCalm = i <= winTo && sspeed[i] < calm;
@@ -110,11 +150,11 @@ function heuristicEvents(frames, fps) {
   const rest = { x: median(hx.slice(best[0], best[1])), y: median(hy.slice(best[0], best[1])) };
   let address = top;
   while (address > best[0] && Math.hypot(hx[address] - rest.x, hy[address] - rest.y) > 0.02 * bodyH) address--;
-  if (best[1] - best[0] < 0.2 * fps) warnings.push('Pas de vraie pause à l’adresse détectée : la phase d’adresse est approximative.');
+  if (best[1] - best[0] < 0.2 * fps * S) warnings.push('Pas de vraie pause à l’adresse détectée : la phase d’adresse est approximative.');
   if (address === 0 && speed[0] >= calm) warnings.push("L'adresse n'est pas visible au début de la vidéo.");
 
   // 5. Finish = mains hautes et immobiles après l'impact.
-  const after = Math.min(n - 1, impact + Math.round(3 * fps));
+  const after = Math.min(n - 1, impact + Math.round(3 * fps * S));
   const highest = argMin(hy, impact, after);
   let finish = highest;
   while (finish < after && speed[finish] > calm) finish++;
@@ -131,6 +171,28 @@ function heuristicEvents(frames, fps) {
 
   const check = plausibility(ev, fps);
   return { frames: ev, confidence: check.confidence, slowMotion: check.slowMotion, warnings: [...warnings, ...check.warnings], method: 'heuristic', debug: { peak, peakSpeed, bodyH } };
+}
+
+/**
+ * Phases recalées à la main : manual = { impact: 412, ... } (indices d'image).
+ * Les phases intermédiaires non recalées sont replacées avec la répartition GolfDB.
+ * Retourne le même format que detectEvents, ou une erreur lisible si l'ordre est impossible.
+ */
+export function applyManualEvents(auto, manual, fps) {
+  const ev = { ...auto };
+  for (const k of ['address', 'top', 'impact', 'finish']) if (Number.isInteger(manual[k])) ev[k] = manual[k];
+  const at = (a, b, r) => Math.min(b - 1, Math.max(a + 1, Math.round(a + (b - a) * r)));
+  ev.toeup = at(ev.address, ev.top, GOLFDB_TIMING.toeup);
+  ev.midback = at(ev.address, ev.top, GOLFDB_TIMING.midback);
+  ev.middown = at(ev.top, ev.impact, GOLFDB_TIMING.middown);
+  ev.midfollow = at(ev.impact, ev.finish, GOLFDB_TIMING.midfollow);
+  for (const k of ['toeup', 'midback', 'middown', 'midfollow']) if (Number.isInteger(manual[k])) ev[k] = manual[k];
+  const order = PHASES.map((p) => ev[p.id]);
+  const bad = order.findIndex((v, i) => i > 0 && v <= order[i - 1]);
+  if (bad > 0) return { error: `« ${PHASES[bad].label} » doit venir après « ${PHASES[bad - 1].label} ».` };
+  const check = plausibility(ev, fps);
+  // L'utilisateur a vérifié les phases : la confiance est pleine, seules les alertes de durée restent.
+  return { frames: ev, confidence: 1, slowMotion: check.slowMotion, warnings: check.warnings.filter((w) => !w.startsWith('Ordre')), method: 'manual' };
 }
 
 /** Tempo = durée backswing / durée descente (ratio, sans unité). */

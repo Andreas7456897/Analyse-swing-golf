@@ -132,7 +132,7 @@ details.card[open] summary::after { content: "－"; }
 /* ---------- Lecteur annoté ---------- */
 .player { position: relative; margin: 4px -16px 0; background: #000; }
 .player canvas { display: block; width: 100%; height: auto; max-height: 62dvh; object-fit: contain; }
-.player video { display: none; }
+.player video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; } /* invisible mais décodée (iPhone) */
 .player .badge { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,0.6); padding: 4px 10px; border-radius: 99px; font-size: 13px; font-weight: 700; }
 .controls { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
 .controls .speed { min-width: 52px; font-variant-numeric: tabular-nums; }
