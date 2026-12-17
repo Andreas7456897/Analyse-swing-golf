@@ -8,7 +8,7 @@ Classes de sortie : 0 = tête de club, 1 = club (shaft ou club entier), 2 = ball
 Chaque jeu de données garde sa licence (souvent CC BY 4.0) : les sources sont écrites
 dans club_sources.json, à citer dans l'app.
 """
-import argparse, glob, json, os, shutil
+import argparse, glob, json, os, shutil, zlib
 
 # Jeux publics de Roboflow Universe (espace de travail, projet). On prend la dernière version.
 DATASETS = [
@@ -89,6 +89,9 @@ def merge(sources, out):
                             parts[0] = str(c)
                         lines.append(" ".join(parts[:5]))
                         counts[OUT_NAMES[c]] += 1
+                # Beaucoup d'images sans club ni balle : on n'en garde qu'une sur dix.
+                if not lines and zlib.crc32(base.encode()) % 10:
+                    continue
                 # Le split « test » sert aussi à valider.
                 dst = "valid" if split == "test" else split
                 shutil.copy(img, f"{out}/{dst}/images/{tag}__{os.path.basename(img)}")
@@ -102,7 +105,7 @@ def merge(sources, out):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--api-key", required=True)
-    ap.add_argument("--epochs", type=int, default=80)
+    ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--model", default="yolo11n.pt")
     a = ap.parse_args()
@@ -114,7 +117,8 @@ if __name__ == "__main__":
     m = YOLO(a.model)
     m.train(data="club_data/merged/data.yaml", epochs=a.epochs, imgsz=a.imgsz, patience=20,
             degrees=10, fliplr=0.5, mosaic=1.0, project="club_runs", name="train", exist_ok=True)
-    best = YOLO("club_runs/train/weights/best.pt")
+    # Ultralytics range les résultats sous runs/detect/... selon la version : on lit le vrai dossier.
+    best = YOLO(os.path.join(str(m.trainer.save_dir), "weights", "best.pt"))
     metrics = best.val(data="club_data/merged/data.yaml", imgsz=a.imgsz)
     onnx = best.export(format="onnx", imgsz=a.imgsz, opset=12, simplify=True, dynamic=False)
     os.makedirs("out", exist_ok=True)
