@@ -1,0 +1,108 @@
+{
+ "imgsz": 640,
+ "names": [
+  "clubhead",
+  "club",
+  "ball"
+ ],
+ "boxes": {
+  "clubhead": 19947,
+  "club": 1304,
+  "ball": 7956
+ },
+ "metrics": {
+  "clubhead": {
+   "map50": 0.9146752065610358,
+   "map50_95": 0.46933822820716786
+  },
+  "club": {
+   "map50": 0.4056477441517687,
+   "map50_95": 0.16929468925446553
+  },
+  "ball": {
+   "map50": 0.60097075867881,
+   "map50_95": 0.26653512788025313
+  }
+ },
+ "sources": [
+  {
+   "workspace": "public-bezoe",
+   "project": "golf-club---head-object-detection",
+   "version": 2,
+   "url": "https://universe.roboflow.com/public-bezoe/golf-club---head-object-detection",
+   "classes": {
+    "club": "club",
+    "head": "clubhead"
+   }
+  },
+  {
+   "workspace": "public-bezoe",
+   "project": "golf-head-object-detection-ver2",
+   "version": 1,
+   "url": "https://universe.roboflow.com/public-bezoe/golf-head-object-detection-ver2",
+   "classes": {
+    "Golf Head": "clubhead"
+   }
+  },
+  {
+   "workspace": "club-head-tracking",
+   "project": "golf-club-tracking",
+   "version": 2,
+   "url": "https://universe.roboflow.com/club-head-tracking/golf-club-tracking",
+   "classes": {
+    "0": null,
+    "1": null,
+    "3": null
+   }
+  },
+  {
+   "workspace": "jonathan-tidbury-kt5x7",
+   "project": "golf-club-head",
+   "version": 2,
+   "url": "https://universe.roboflow.com/jonathan-tidbury-kt5x7/golf-club-head",
+   "classes": {
+    "club head": "clubhead"
+   }
+  },
+  {
+   "workspace": "saurabh-singh-yxj1p",
+   "project": "club-head",
+   "version": 3,
+   "url": "https://universe.roboflow.com/saurabh-singh-yxj1p/club-head",
+   "classes": {
+    "club head": "clubhead",
+    "golf ball": "ball"
+   }
+  },
+  {
+   "workspace": "project-00eed",
+   "project": "club-head-1chrz",
+   "version": 6,
+   "url": "https://universe.roboflow.com/project-00eed/club-head-1chrz",
+   "classes": {
+    "golf-club-head": "clubhead"
+   }
+  },
+  {
+   "workspace": "jongho-kim-7dxgj",
+   "project": "golf-club-path-analysis",
+   "version": 1,
+   "url": "https://universe.roboflow.com/jongho-kim-7dxgj/golf-club-path-analysis",
+   "classes": {
+    "Golf-ball": "ball",
+    "Golf-club": "club",
+    "Golf-club-head": "clubhead"
+   }
+  },
+  {
+   "workspace": "golf-club-8jior",
+   "project": "golf-club-urzzy",
+   "version": 1,
+   "url": "https://universe.roboflow.com/golf-club-8jior/golf-club-urzzy",
+   "classes": {
+    "0": null,
+    "1": null
+   }
+  }
+ ]
+}

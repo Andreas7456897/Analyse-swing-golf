@@ -1,4 +1,8 @@
 {
   "_doc": "Modèles facultatifs installés. club : null tant que models/club.onnx n'est pas ajouté (voir docs/entrainement-club.md).",
-  "club": null
+  "club": {
+    "file": "club.onnx",
+    "sources": "club_sources.json",
+    "map50_clubhead": 0.915
+  }
 }

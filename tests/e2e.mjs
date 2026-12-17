@@ -24,7 +24,7 @@ const info = await page.evaluate(async () => {
   const store = await import('./js/store.js');
   const [x] = await store.listAnalyses();
   const a = await store.getAnalysis(x.id);
-  return { events: a.events, times: Object.fromEntries(Object.entries(a.events).map(([k, i]) => [k, a.pose.times[i]?.toFixed(2)])), n: a.pose.times.length, fps: a.pose.fps, speed: a.speed, conf: a.eventConfidence, tempo: a.metrics.find((m) => m.id === 'tempo')?.value };
+  return { events: a.events, times: Object.fromEntries(Object.entries(a.events).map(([k, i]) => [k, a.pose.times[i]?.toFixed(2)])), n: a.pose.times.length, fps: a.pose.fps, speed: a.speed, conf: a.eventConfidence, tempo: a.metrics.find((m) => m.id === 'tempo')?.value, club: a.clubTrack && { found: a.clubTrack.found, n: a.clubTrack.n } };
 });
 console.log('Analyse :', JSON.stringify(info));
 await page.screenshot({ path: `${out}/4-coach.png`, fullPage: true });
@@ -34,6 +34,7 @@ await page.screenshot({ path: `${out}/5-mesures.png`, fullPage: true });
 await page.click('[data-ph="top"]');
 await page.waitForTimeout(800);
 await page.screenshot({ path: `${out}/6-sommet.png` });
+for (const ph of ['address', 'midback', 'middown', 'impact']) { await page.click(`[data-ph="${ph}"]`); await page.waitForTimeout(800); await page.screenshot({ path: `${out}/6-${ph}.png` }); }
 // Recalage manuel : on avance de 2 images et on replace le sommet.
 await page.click('.adjust summary');
 await page.click('#next'); await page.waitForTimeout(300); await page.click('#next'); await page.waitForTimeout(300);

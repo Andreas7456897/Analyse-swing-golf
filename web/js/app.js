@@ -221,7 +221,8 @@ async function analyzing() {
     const r = analyzeSwing({ ...pose, speed: draft.speed, view: draft.view, club: draft.club, leftHanded, trackman: tm, refs, history, eventModel });
     // Tête de club (si le modèle est installé) : facultatif, une erreur ici ne bloque pas l'analyse.
     let clubTrack = null;
-    if (await clubModelAvailable()) {
+    // Seulement vu de derrière : c'est là que le tracé du club est utile, et le plus fiable.
+    if (r.view === 'dtl' && await clubModelAvailable()) {
       try { clubTrack = await detectClub(video, pose, r.events, { onProgress: (f) => setPct(92 + f * 7) }); } catch (e) { console.warn('Club non détecté', e); }
     }
     const id = `${Date.now().toString(36)}`;
