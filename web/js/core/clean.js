@@ -28,34 +28,74 @@ export function cleanPose(frames, width, height, { fps = 30 } = {}) {
   const q = (a, p) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor((b.length - 1) * p)] || 0; };
   const Lu = [q(upper[0], 0.75), q(upper[1], 0.75)], Lf = [q(fore[0], 0.75), q(fore[1], 0.75)];
   const shoulderW = q(shw, 0.75) || 0.1;
-  const maxGap = 0.55 * shoulderW; // deux poignets sur le même grip : jamais plus loin que ça
+  // Échelle indépendante de la vue (de derrière, les épaules se superposent) : longueur du tronc.
+  const torso = q(out.filter(Boolean).map((f) => d([(f[11][0] + f[12][0]) / 2, (f[11][1] + f[12][1]) / 2], [(f[23][0] + f[24][0]) / 2, (f[23][1] + f[24][1]) / 2])), 0.75) || shoulderW;
+  const maxGap = 0.45 * torso; // deux poignets sur le même grip : jamais plus loin que ça
 
+  // Poignets : passe avant et passe arrière, chaque poignet comparé à sa propre trajectoire
+  // prédite (position + vitesse) et à la longueur de son avant-bras. On ne corrige que si les
+  // deux passes désignent le même poignet fautif ; sinon les mains sont marquées peu fiables.
+  const fwd = wristPass(out, [...out.keys()], d, maxGap, torso, Lf);
+  const bwd = wristPass(out, [...out.keys()].reverse(), d, maxGap, torso, Lf);
   let fixes = 0;
-  let hands = null; // position des mains à l'image précédente
+  for (let i = 0; i < out.length; i++) {
+    const f = out[i];
+    if (!f || fwd[i] == null) continue;
+    // Passes en désaccord : on tranche par la visibilité si elle est nettement différente.
+    const vdiff = f[WR[0]][3] - f[WR[1]][3];
+    const pick = fwd[i] === bwd[i] ? fwd[i] : Math.abs(vdiff) > 0.3 ? (vdiff < 0 ? 0 : 1) : null;
+    if (pick != null) {
+      const bad = pick, good = 1 - bad, g = f[WR[good]];
+      f[WR[bad]] = [g[0], g[1], g[2], Math.min(g[3], 0.6)];
+      for (let k = 0; k < 3; k++) f[HAND_PTS[bad][k]] = f[HAND_PTS[good][k]].slice();
+    } else {
+      // Désaccord : on ne devine pas, les mesures qui utilisent les poignets seront « peu fiables ».
+      for (const w of WR) f[w] = [f[w][0], f[w][1], f[w][2], 0.05];
+    }
+    fixes++;
+  }
+  // Coudes : un coude incompatible avec la longueur du bras est replacé pour l'affichage,
+  // mais marqué invisible : aucun angle de bras n'est calculé à partir d'un coude reconstruit.
   for (const f of out) {
     if (!f) continue;
-    const L = f[WR[0]], R = f[WR[1]];
-    if (d(L, R) > maxGap && hands) {
-      // Un des deux poignets est faux : on garde celui qui suit la trajectoire des mains.
-      const bad = d(L, hands) > d(R, hands) ? 0 : 1, good = 1 - bad;
-      const g = f[WR[good]];
-      f[WR[bad]] = [g[0], g[1], g[2], Math.min(g[3], 0.5)];
-      for (let k = 0; k < 3; k++) f[HAND_PTS[bad][k]] = f[HAND_PTS[good][k]].slice();
-      fixes++;
-    }
-    // Coudes : remis à une position compatible avec la longueur du bras et de l'avant-bras.
     for (const s of [0, 1]) {
       const S = f[SH[s]], E = f[EL[s]], W = f[WR[s]];
       if (!(Lu[s] && Lf[s])) continue;
       if (d(S, E) > 1.35 * Lu[s] || d(E, W) > 1.35 * Lf[s]) {
         const e = elbowFrom(S, W, Lu[s], Lf[s], E, asp);
-        f[EL[s]] = [e[0], e[1], E[2], Math.min(E[3], 0.5)];
+        f[EL[s]] = [e[0], e[1], E[2], 0.05];
         fixes++;
       }
     }
-    hands = [(f[15][0] + f[16][0]) / 2, (f[15][1] + f[16][1]) / 2];
   }
   return { frames: out, fixes };
+}
+
+// Désigne, pour chaque image où les poignets sont trop écartés, le poignet fautif (0 = gauche,
+// 1 = droit), en parcourant les images dans l'ordre donné.
+function wristPass(frames, order, d, maxGap, shoulderW, Lf) {
+  const res = new Array(frames.length).fill(null);
+  const tr = [null, null], vel = [[0, 0], [0, 0]];
+  const update = (s, p) => {
+    if (tr[s]) vel[s] = [0.6 * vel[s][0] + 0.4 * (p[0] - tr[s][0]), 0.6 * vel[s][1] + 0.4 * (p[1] - tr[s][1])];
+    tr[s] = [p[0], p[1]];
+  };
+  for (const i of order) {
+    const f = frames[i];
+    if (!f) continue;
+    const W = [f[WR[0]], f[WR[1]]];
+    if (d(W[0], W[1]) <= maxGap || !tr[0] || !tr[1]) { update(0, W[0]); update(1, W[1]); continue; }
+    const err = [0, 1].map((s) => {
+      const pred = [tr[s][0] + vel[s][0], tr[s][1] + vel[s][1]];
+      const fore = Lf[s] ? d(f[EL[s]], W[s]) / Lf[s] : 1;
+      return d(W[s], pred) / shoulderW + Math.max(0, fore - 1.3) + (1 - W[s][3]) * 0.2;
+    });
+    const bad = err[0] > err[1] ? 0 : 1, good = 1 - bad;
+    res[i] = bad;
+    update(good, W[good]);
+    update(bad, W[good]); // les deux mains tiennent le grip : la vraie position du fautif est là
+  }
+  return res;
 }
 
 // Coude : intersection des cercles (épaule, bras) et (poignet, avant-bras), la plus proche de l'estimation.

@@ -46,8 +46,12 @@ export function loadVideo(file) {
 }
 
 const toArr = (lm) => (lm ? lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5), +(p.z ?? 0).toFixed(5), +(p.visibility ?? 1).toFixed(3)]) : null);
-const detectNow = (video, landmarker) => {
-  lastTs = Math.max(lastTs + 1, Math.round(performance.now()));
+// Horodatage envoyé au modèle : le temps réel du swing (temps vidéo / ralenti), pour que son
+// lissage temporel interne corresponde au vrai mouvement. passBase sépare les passes.
+let passBase = 0, passK = 1;
+const newPass = (k) => { passBase = lastTs + 1000; passK = k; };
+const detectNow = (video, landmarker, mt = null) => {
+  lastTs = mt == null ? lastTs + 33 : Math.max(lastTs + 1, passBase + Math.round((mt * 1000) / passK));
   return toArr(landmarker.detectForVideo(video, lastTs).landmarks?.[0]);
 };
 
@@ -62,8 +66,13 @@ const nextFrame = (video, ms = 250) => new Promise((resolve) => {
 async function detectAt(video, landmarker, t) {
   const shown = nextFrame(video);
   await seek(video, t);
-  const mt = await shown;
-  return { t: mt ?? t, f: detectNow(video, landmarker) };
+  let mt = await shown;
+  if (mt == null || Math.abs(mt - t) > 0.1) {
+    // Image pas encore affichée (ou une autre) : on attend une image de plus.
+    const again = await nextFrame(video, 300);
+    if (again != null) mt = again;
+  }
+  return { t: mt ?? t, f: detectNow(video, landmarker, mt ?? t) };
 }
 
 /**
@@ -71,8 +80,9 @@ async function detectAt(video, landmarker, t) {
  * instant exact (bien plus fiable sur iPhone que des sauts successifs dans la vidéo).
  * Retourne { times, frames } ou null si la lecture n'est pas possible (on se rabat alors sur les sauts).
  */
-function playPass(video, landmarker, t0, t1, targetDt, maxRate, maxFrames, onProgress) {
+function playPass(video, landmarker, t0, t1, targetDt, maxRate, maxFrames, onProgress, k = 1) {
   if (!video.requestVideoFrameCallback) return Promise.resolve(null);
+  newPass(k);
   return new Promise((resolve) => {
     const times = [], frames = [];
     let last = -1, finished = false, watchdog, ema = null;
@@ -92,7 +102,7 @@ function playPass(video, landmarker, t0, t1, targetDt, maxRate, maxFrames, onPro
     };
     const take = (t) => {
       const s = performance.now();
-      const f = detectNow(video, landmarker);
+      const f = detectNow(video, landmarker, t);
       const ms = performance.now() - s;
       ema = ema == null ? ms : ema * 0.8 + ms * 0.2;
       last = t; times.push(t); frames.push(f);
@@ -104,7 +114,8 @@ function playPass(video, landmarker, t0, t1, targetDt, maxRate, maxFrames, onPro
         take(t); adapt();
         onProgress(Math.min(1, (t - t0) / (t1 - t0)));
       }
-      if (t >= t1 || times.length >= maxFrames) return finish(true);
+      if (t >= t1) return finish(true);
+      if (times.length >= maxFrames) return finish(covered());
       arm();
       video.requestVideoFrameCallback(onFrame);
     };
@@ -126,7 +137,8 @@ function playPass(video, landmarker, t0, t1, targetDt, maxRate, maxFrames, onPro
   });
 }
 
-async function seekPass(video, landmarker, t0, t1, n, onProgress) {
+async function seekPass(video, landmarker, t0, t1, n, onProgress, k = 1) {
+  newPass(k);
   const dt = (t1 - t0) / n;
   const times = [], frames = [];
   let last = -1;
@@ -159,20 +171,21 @@ export async function extractPoses(video, { speed = 1, onProgress = () => {} } =
   }
   try {
     let t0 = 0, t1 = duration, share = 0;
-    if (duration > 12 * k) {
+    // Jusqu'à 40 s (ralenti iPhone non déclaré compris) on analyse tout : c'est le plus sûr.
+    if (duration > 40 * k) {
       const nc = Math.min(240, Math.ceil(duration * 5)); // ~5 images/s
-      const coarse = await seekPass(video, landmarker, 0, duration, nc, (f) => onProgress(0.25 * f));
+      const coarse = await seekPass(video, landmarker, 0, duration, nc, (f) => onProgress(0.25 * f), k);
       if (coarse.frames.filter(Boolean).length < 5) throw new Error('Golfeur introuvable dans la vidéo : vérifie que tout ton corps est visible.');
       [t0, t1] = findSwingWindow(coarse.times, coarse.frames, { margin: 1.5 * k, minSpan: 4 * k, maxSpan: Math.max(24, 5 * k) });
       share = 0.25;
     }
     const prog = (f) => onProgress(share + (1 - share) * f);
     // Cible : ~240 images/s en temps réel (1/60 s de vidéo à vitesse normale, 1/30 s en ralenti ×8).
-    let raw = await playPass(video, landmarker, t0, t1, Math.min(1 / 30, k / 240), 1, 2400, prog);
+    let raw = await playPass(video, landmarker, t0, t1, Math.min(1 / 30, k / 240), 1, 4000, prog, k);
     let method = 'play';
     if (!raw) {
       method = 'seek';
-      raw = await seekPass(video, landmarker, t0, t1, Math.min(720, Math.max(2, Math.floor((t1 - t0) * 60))), prog);
+      raw = await seekPass(video, landmarker, t0, t1, Math.min(720, Math.max(2, Math.floor((t1 - t0) * 60))), prog, k);
     }
     const missing = raw.frames.filter((f) => !f).length;
     const u = resampleUniform(raw.times, raw.frames, { maxFps: 120 * k });
@@ -187,11 +200,23 @@ export async function extractPoses(video, { speed = 1, onProgress = () => {} } =
 
 /** Petite vignette JPEG (data URL) d'une image de la vidéo. */
 export async function thumbnail(video, t, w = 240) {
+  // Safari ne peint les images que d'une vidéo présente dans la page.
+  const attached = !video.isConnected;
+  if (attached) {
+    Object.assign(video.style, { position: 'fixed', left: '0', bottom: '0', width: '2px', height: '2px', opacity: '0.01', pointerEvents: 'none' });
+    document.body.appendChild(video);
+  }
   const shown = nextFrame(video);
   await seek(video, t);
   await shown;
   const c = document.createElement('canvas');
   c.width = w; c.height = Math.round((video.videoHeight / video.videoWidth) * w);
   c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+  if (attached) video.remove();
   return c.toDataURL('image/jpeg', 0.7);
+}
+
+/** Libère la mémoire d'une vidéo chargée par loadVideo (gros fichiers au ralenti). */
+export function releaseVideo(video) {
+  try { const u = video.src; video.pause(); video.removeAttribute('src'); video.load(); if (u.startsWith('blob:')) URL.revokeObjectURL(u); } catch { /* rien */ }
 }

@@ -24,7 +24,11 @@ export function scoreSwing(metrics) {
   const n = sc.reduce((s, g) => s + g.n, 0);
   // Moins de 3 mesures notées : pas de note globale, elle ne voudrait rien dire.
   const global = n >= 3 ? Math.round(sc.reduce((s, g) => s + g.score * g.weight, 0) / sc.reduce((s, g) => s + g.weight, 0)) : null;
-  return { global, n, groups };
+  // Score « indicatif » : peu de mesures, surtout des repères estimés, ou une phase non mesurée.
+  const est = groups.flatMap((g) => g.items).filter((x) => x.pts != null && x.heuristic).length;
+  const missing = groups.filter((g) => g.score == null).map((g) => g.label);
+  const tentative = global != null && (n < 6 || est / n > 0.5 || missing.length > 0);
+  return { global, n, est, missing, tentative, groups };
 }
 
 export const scoreWord = (s) => (s == null ? '' : s >= 85 ? 'Très bien' : s >= 70 ? 'Bien' : s >= 50 ? 'À travailler' : 'Priorité');

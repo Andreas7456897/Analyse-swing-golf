@@ -26,7 +26,7 @@ export function measure(frames, ev, fps, view) {
     warnings.push("Gauche et droite semblaient inversés sur la vidéo : corrigé automatiquement. Vérifie la latéralité dans les réglages si les mesures te paraissent étranges.");
   }
   const r = computeMetrics(frames, ev, fps, view);
-  return { frames, metrics: r.metrics, warnings: [...warnings, ...r.warnings] };
+  return { frames, metrics: r.metrics, warnings: [...warnings, ...r.warnings], flipped: r.flipped };
 }
 
 /**
@@ -36,6 +36,21 @@ export function measure(frames, ev, fps, view) {
  * Les images sont échantillonnées en temps vidéo : en temps réel, la cadence vaut fps × speed.
  */
 export function analyzeSwing(input) {
+  const r = analyzeOnce(input);
+  // De face, si les mains partent du mauvais côté, c'est presque toujours la latéralité :
+  // on refait l'analyse dans l'autre sens plutôt que de donner des mesures inversées.
+  if (r.view === 'face' && r.flipped) {
+    const lh = !input.leftHanded;
+    const r2 = analyzeOnce({ ...input, leftHanded: lh });
+    if (!r2.flipped) {
+      r2.warnings.unshift(`Ce swing ressemble à celui d'un ${lh ? 'gaucher' : 'droitier'} : il a été analysé comme tel. Si c'est faux, vérifie la latéralité dans Réglages.`);
+      return r2;
+    }
+  }
+  return r;
+}
+
+function analyzeOnce(input) {
   const speed = [1, 2, 4, 8].includes(Number(input.speed)) ? Number(input.speed) : 1;
   const fps = input.fps * speed;
   const { width, height, club = 'fer7', leftHanded = false, trackman = null, refs = null, history = [] } = input;
@@ -65,14 +80,16 @@ export function analyzeSwing(input) {
   if (events.confidence < 0.5) {
     feedback = {
       priorities: [], strengths: [], notes: [],
-      summary: "Je n'ai pas réussi à repérer les phases du swing avec assez de certitude, donc pas de conseil cette fois. Vérifie que la vidéo montre un swing complet, de l'adresse au finish, à vitesse normale.",
+      summary: events.slowMotion
+        ? `Je n'ai pas réussi à repérer les phases du swing avec assez de certitude. La vidéo semble filmée au ralenti (sans doute ×${events.slowGuess}) : choisis cette vitesse pour relancer le calcul, ou recale les phases à la main sous la vidéo.`
+        : "Je n'ai pas réussi à repérer les phases du swing avec assez de certitude, donc pas de conseil cette fois. Vérifie que la vidéo montre un swing complet, de l'adresse au finish, ou recale les phases à la main sous la vidéo.",
     };
   } else {
     feedback = coach(compared, { view, clubGroup, trackman, leftHanded });
   }
   return {
     view, viewGuess: guessed, club, leftHanded, fps, speed,
-    events: events.frames, eventConfidence: events.confidence, eventMethod: events.method, autoEvents: auto, slowMotion: Boolean(events.slowMotion),
+    events: events.frames, eventConfidence: events.confidence, eventMethod: events.method, autoEvents: auto, flipped: Boolean(m.flipped), slowMotion: Boolean(events.slowMotion), slowGuess: events.slowGuess || 1,
     metrics: compared, feedback, warnings, personalN: personal ? Object.values(personal)[0]?.n : 0,
   };
 }

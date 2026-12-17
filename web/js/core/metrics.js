@@ -19,7 +19,8 @@ const P = (f) => ({
 });
 
 // Visibilité moyenne d'un ensemble de points (0..1), pour estimer la confiance.
-const vis = (f, ids) => ids.reduce((s, i) => s + (f[i].v ?? 1), 0) / ids.length;
+// Un point reconstruit par le nettoyage (visibilité ~0) rend la mesure peu fiable à lui seul.
+const vis = (f, ids) => (ids.some((i) => (f[i].v ?? 1) < 0.1) ? 0 : ids.reduce((s, i) => s + (f[i].v ?? 1), 0) / ids.length);
 
 /**
  * Devine la vue à partir de la largeur d'épaules visible à l'adresse.
@@ -37,6 +38,7 @@ export function computeMetrics(frames, ev, fps, view) {
   const a = at('address');
   const out = [];
   const warnings = [];
+  let flipped = false; // de face : les mains partent du mauvais côté pour la latéralité choisie
   const add = (m) => out.push({ decimals: 0, ...m });
   // Confiance d'une mesure = visibilité moyenne la plus faible parmi les points utilisés.
   const cf = (phases, ids) => Math.min(...phases.map((ph) => vis(frames[ev[ph]], ids)));
@@ -44,9 +46,9 @@ export function computeMetrics(frames, ev, fps, view) {
   const LEG_R = [LM.rHip, LM.rKnee, LM.rAnkle];
   const TORSO = [LM.lShoulder, LM.rShoulder, LM.lHip, LM.rHip];
 
-  add({ id: 'tempo', phase: 'top', label: 'Tempo (backswing / descente)', unit: ':1', decimals: 1,
-    value: tempo(ev), help: 'Durée du backswing divisée par celle de la descente.' });
-  add({ id: 'backswing_time', phase: 'top', label: 'Durée du backswing', unit: 's', decimals: 2,
+  add({ id: 'tempo', phase: 'top', label: 'Tempo (montée / descente)', unit: ':1', decimals: 1,
+    value: tempo(ev), help: 'Durée de la montée divisée par celle de la descente.' });
+  add({ id: 'backswing_time', phase: 'top', label: 'Durée de la montée', unit: 's', decimals: 2,
     value: (ev.top - ev.address) / fps });
 
   if (view === 'face') {
@@ -54,8 +56,12 @@ export function computeMetrics(frames, ev, fps, view) {
     // Sens de la cible : le backswing emmène les mains côté trail.
     const top = at('top');
     let tdir = 1;
-    if (top.hands.x - a.hands.x > 0) { tdir = -1; }
-    if (tdir === -1) warnings.push("Les mains partent vers la droite de l'image au backswing : vérifie la latéralité (droitier/gaucher) dans les réglages.");
+    // Médiane sur toute la montée : un poignet mal placé au sommet ne retourne pas tout.
+    const dxs = [];
+    for (let i = ev.address + 1; i <= ev.top; i++) dxs.push(P(frames[i]).hands.x - a.hands.x);
+    const s = [...dxs].sort((p, q) => p - q);
+    if ((s[s.length >> 1] ?? top.hands.x - a.hands.x) > 0) { tdir = -1; }
+    if (tdir === -1) flipped = true;
     const dx = (p, q) => ((p.x - q.x) * tdir) / shW; // + = vers la cible
     const imp = at('impact'), fin = at('finish');
 
@@ -71,7 +77,7 @@ export function computeMetrics(frames, ev, fps, view) {
       value: dx(top.head, a.head) * 100 });
     add({ id: 'trail_knee_top', phase: 'top', label: 'Flexion genou arrière au sommet', unit: '°',
       value: jointAngle(top.rh, top.rk, top.ra), ref: 'RIGHT-LEG-ANGLE', conf: cf(['top'], LEG_R) });
-    add({ id: 'lead_arm_midback', phase: 'midback', label: 'Bras avant (coude) au mi-backswing', unit: '°',
+    add({ id: 'lead_arm_midback', phase: 'midback', label: 'Bras avant (coude) à mi-montée', unit: '°',
       value: jointAngle(at('midback').ls, at('midback').le, at('midback').lw), ref: 'LEFT-ARM-ANGLE',
       conf: cf(['midback'], ARM_L) });
     add({ id: 'hip_slide_impact', phase: 'impact', label: 'Hanches vers la cible à l’impact', unit: '% ép.',
@@ -129,5 +135,5 @@ export function computeMetrics(frames, ev, fps, view) {
     m.conf = m.conf ?? 1;
     m.lowConfidence = m.conf < 0.5;
   }
-  return { metrics: out.filter((m) => Number.isFinite(m.value)), warnings };
+  return { metrics: out.filter((m) => Number.isFinite(m.value)), warnings, flipped };
 }

@@ -249,4 +249,13 @@ html { -webkit-text-size-adjust: 100%; }
 .explain summary { color: var(--accent, #7BD389); cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 600; }
 .explain p { margin: 6px 0; }
 .metric > .mini, .metric > .explain { grid-column: 1 / -1; }
-.legend-live { margin: 4px 0 0; font-size: 12px; line-height: 1.4; }
+
+.adjust summary, details.card summary, .explain summary, .legend-live summary { min-height: 44px; display: flex; align-items: center; }
+.adjust-steps { margin: 6px 0 10px; padding-left: 20px; } .adjust-steps li { margin: 2px 0; }
+.legend { font-size: 13px; }
+.legend .dot { width: 16px; height: 16px; font-size: 10px; line-height: 16px; text-align: center; color: #0B1410; font-weight: 800; }
+.legend-live { font-size: 14px; } .legend-live summary { color: var(--muted); cursor: pointer; } .legend-live p { margin: 4px 0; font-size: 13px; color: var(--muted); }
+
+.sr-todo { font-weight: 500; color: var(--warn); font-size: 13px; }
+
+.back-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: none; font-weight: 600; margin: -6px 0 0; }

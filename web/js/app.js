@@ -8,7 +8,7 @@ import { explainMetric } from './core/explain.js';
 import { fmt } from './core/coach.js';
 import { TM_FIELDS } from './core/trackman.js';
 import { reportText, sheetRow } from './core/report.js';
-import { loadVideo, extractPoses, thumbnail, loadLandmarker } from './pose-browser.js';
+import { loadVideo, extractPoses, thumbnail, loadLandmarker, releaseVideo } from './pose-browser.js';
 import { AnnotatedPlayer } from './overlay.js';
 import * as store from './store.js';
 import * as drive from './drive.js';
@@ -26,7 +26,7 @@ const VIEW_HELP = {
 };
 const SPEEDS = [[1, 'Normale'], [4, 'Ralenti ×4'], [8, 'Ralenti ×8']];
 const SPEED_HELP = {
-  1: 'Vidéo filmée en mode Vidéo classique.',
+  1: 'Vidéo filmée en mode Vidéo classique. Pas sûr ? Laisse « Normale » : l’app repère un ralenti probable et te propose la bonne vitesse.',
   4: 'Ralenti iPhone à 120 i/s. Le tempo est remis à la vitesse réelle.',
   8: 'Ralenti iPhone à 240 i/s (souvent le réglage par défaut : Réglages > Appareil photo > Enregistrer au ralenti). Le tempo est remis à la vitesse réelle.',
 };
@@ -39,12 +39,16 @@ let refsPromise = fetch(new URL('../data/references.json', import.meta.url)).the
 const modelPromise = refsPromise.then((refs) => (refs?.event_model?.path ? fetch(new URL(`../${refs.event_model.path}`, import.meta.url)).then((r) => (r.ok ? r.json() : null)) : null)).catch(() => null);
 let draft = null; // swing en préparation
 let player = null; // lecteur de l'écran résultat
+// URL de fichiers (vidéos) : libérées à chaque changement d'écran pour ne pas saturer la mémoire de l'iPhone.
+let urls = [];
+const objUrl = (b) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
 
 // ---------------------------------------------------------------- navigation
 const routes = {
   '': home, new: newSwing, analyzing: analyzing, result: result, history: history, settings: settings, guide: guide,
 };
 async function render() {
+  urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
   player?.pause(); player = null;
   const [, name = '', arg] = location.hash.split('/');
   const tabOf = { '': 'home', new: 'new', analyzing: 'new', result: 'history', history: 'history', settings: 'settings', guide: 'settings' };
@@ -140,7 +144,7 @@ async function newSwing() {
       <p class="small muted" id="gohint" style="text-align:center;margin:8px 0 0">${draft.file ? "Compte 30 s à 2 min selon la longueur de la vidéo." : "Choisis d'abord une vidéo."}</p>
     </div>`;
 
-  if (draft.file) document.getElementById('preview').src = URL.createObjectURL(draft.file);
+  if (draft.file) document.getElementById('preview').src = objUrl(draft.file);
   document.getElementById('file').onchange = (e) => { draft.file = e.target.files[0]; newSwing(); };
   $app.querySelectorAll('[data-club]').forEach((b) => b.onclick = () => { draft.club = b.dataset.club; $app.querySelectorAll('[data-club]').forEach((x) => x.setAttribute('aria-pressed', x === b)); });
   $app.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
@@ -216,8 +220,9 @@ async function analyzing() {
     const r = analyzeSwing({ ...pose, speed: draft.speed, view: draft.view, club: draft.club, leftHanded, trackman: tm, refs, history, eventModel });
     const id = `${Date.now().toString(36)}`;
     const thumb = await thumbnail(video, pose.times[r.events.impact]);
+    releaseVideo(video);
     const a = {
-      id, date: new Date().toISOString(), club: draft.club, view: r.view, viewChoice: draft.view, speed: draft.speed, leftHanded, good: false,
+      id, date: new Date().toISOString(), club: draft.club, view: r.view, viewChoice: draft.view, speed: draft.speed, slowGuess: r.slowGuess, leftHanded: r.leftHanded, good: false,
       events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings,
       trackman: tm, pose: { frames: pose.frames, times: pose.times, fps: pose.fps, width: pose.width, height: pose.height }, thumb,
     };
@@ -249,6 +254,7 @@ async function result(id) {
   const d = new Date(a.date);
   let selPh = sessionStorage.getItem(`selph_${a.id}`) || a.feedback.priorities[0]?.phase || 'impact';
   $app.innerHTML = `
+    <a class="back-link" href="#/history">‹ Mes swings</a>
     <h1 class="sr-only">Analyse du swing : ${esc(clubById(a.club).label)}, ${VIEW_LABEL[a.view].toLowerCase()}</h1>
     <div class="player"><canvas id="cv" role="img" aria-label="Vidéo de ton swing avec les lignes d'analyse"></canvas><video id="vd" muted playsinline preload="auto"></video>
       <span class="badge">${esc(clubById(a.club).label)} · ${VIEW_LABEL[a.view]} · ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span></div>
@@ -257,14 +263,16 @@ async function result(id) {
       <button id="play" aria-label="Lecture">▶</button>
       <button id="next" aria-label="Image suivante">›</button>
       <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position dans la vidéo">
-      <button id="speed" class="speed" aria-label="Vitesse de lecture : ralenti">×¼</button>
+      <button id="speed" class="speed" aria-label="Vitesse de lecture : lente">Lent</button>
     </div>
     <div class="phases" role="group" aria-label="Aller à une phase du swing">${PHASES.map((p) => `<button data-ph="${p.id}" class="has-${st(worstByPhase[p.id])}" aria-pressed="false" aria-label="${p.label}${worstByPhase[p.id] ? ` : ${PHASE_STATUS[worstByPhase[p.id]]}` : ''}"><span class="dot" aria-hidden="true"></span>${p.label}</button>`).join('')}</div>
-    <p class="legend small muted" aria-hidden="true"><span class="dot bad"></span>à corriger <span class="dot warn"></span>à surveiller <span class="dot ok"></span>bien</p>
-    <p class="small muted legend-live">Sur la vidéo, les lignes pointillées (tête, bassin${a.view === 'dtl' ? ', buste' : ''}) passent au vert, orange ou rouge en direct selon ta position par rapport à l'adresse. Trace des mains : bleu à la montée${a.view === 'dtl' ? ', puis vert ou rouge en descente selon le chemin (rouge = over-the-top)' : ', violet à la descente'}.</p>
+    <p class="legend small muted" aria-hidden="true"><span class="dot bad">✕</span>à corriger <span class="dot warn">!</span>à surveiller <span class="dot ok">✓</span>bien</p>
+    <details class="legend-live"><summary>Lignes : vert = bonne position, rouge = à corriger</summary>
+      <p>Les pointillés montrent ta position à l’adresse (tête, bassin${a.view === 'dtl' ? ', buste' : ''}). Ils changent de couleur en direct : vert si tu restes dans la zone, orange à la limite, rouge si tu en sors.</p>
+      <p>Trace des mains : bleu à la montée${a.view === 'dtl' ? ', puis vert ou rouge à la descente (rouge = les mains partent vers la balle trop tôt)' : ', violet à la descente'}.</p></details>
     <details class="adjust" ${a.eventConfidence < 0.6 ? 'open' : ''}><summary>Une phase tombe au mauvais moment ?</summary>
-      <p class="small muted">Touche la phase ci-dessus, avance image par image avec ‹ ›, puis place-la ici. Les mesures et le coach sont recalculés.</p>
-      <div class="adjust-row"><button class="btn secondary" id="setph">Placer « ${phaseLabel(selPh)} » ici</button>
+      <ol class="small muted adjust-steps"><li>Touche la phase à corriger, au-dessus.</li><li>Avance image par image avec ‹ ›.</li><li>Valide : les mesures et le coach sont recalculés.</li></ol>
+      <div class="adjust-row"><button class="btn secondary" id="setph">Placer « ${phaseLabel(selPh)} » sur cette image</button>
       ${a.manual && Object.keys(a.manual).length ? '<button class="link-btn" id="resetph">Revenir aux phases automatiques</button>' : ''}</div>
     </details>
     <div class="tabs"><div class="segmented" role="tablist" aria-label="Détail de l'analyse">
@@ -284,13 +292,16 @@ async function result(id) {
     panel.innerHTML = k === 'coach' ? coachHtml(a) : k === 'metrics' ? metricsHtml(a) : moreHtml(a);
     if (k === 'more') bindMore(a, blob);
     panel.querySelectorAll('[data-goto]').forEach((b) => b.onclick = () => jump(b.dataset.goto, true));
+    panel.querySelectorAll('[data-speedfix]').forEach((b) => b.onclick = async () => {
+      await reanalyze(a, { speed: Number(b.dataset.speedfix) }); toast(`Analyse recalculée en Ralenti ×${b.dataset.speedfix}`); render();
+    });
   };
   $app.querySelectorAll('[role="tab"]').forEach((b) => b.onclick = () => show(b.dataset.tab));
   show(tab);
 
   if (!blob) { document.querySelector('.player').innerHTML = '<p class="muted" style="padding:20px">La vidéo n’est pas sur cet iPhone (analyse importée ou supprimée). Le feedback et les mesures restent disponibles ci-dessous.</p>'; document.querySelector('.controls').remove(); document.querySelector('.adjust')?.remove(); return; }
   const video = document.getElementById('vd');
-  video.src = URL.createObjectURL(blob);
+  video.src = objUrl(blob);
   await new Promise((r) => { video.onloadeddata = r; });
   player = new AnnotatedPlayer(document.getElementById('cv'), video, a);
   const scrub = document.getElementById('scrub');
@@ -313,15 +324,17 @@ async function result(id) {
   };
   $app.querySelectorAll('[data-ph]').forEach((b) => b.onclick = () => {
     selPh = b.dataset.ph; sessionStorage.setItem(`selph_${a.id}`, selPh);
-    document.getElementById('setph').textContent = `Placer « ${phaseLabel(selPh)} » ici`;
+    document.getElementById('setph').textContent = `Placer « ${phaseLabel(selPh)} » sur cette image`;
     jump(selPh);
   });
   document.getElementById('setph').onclick = async () => {
     const idx = player.indexAt(player.currentTime);
     try {
+      const before = scoreSwing(a.metrics).global, oldSt = Object.fromEntries(a.metrics.map((m) => [m.id, m.status]));
       await reanalyze(a, { manual: { ...(a.manual || {}), [selPh]: idx } });
+      const after = scoreSwing(a.metrics).global, changed = a.metrics.filter((m) => oldSt[m.id] !== m.status).length;
       sessionStorage.setItem(`selph_${a.id}`, selPh); sessionStorage.setItem('jumpto', selPh);
-      toast(`« ${phaseLabel(selPh)} » recalé, analyse mise à jour`); render();
+      toast(`« ${phaseLabel(selPh)} » recalé${before != null && after != null && before !== after ? ` · score ${before} → ${after}` : ''} · ${changed ? `${changed} mesure${changed > 1 ? 's ont' : ' a'} changé de couleur` : 'aucune mesure n’a changé de couleur'}`, 4500); render();
     } catch (e) { toast(e.message, 4000); }
   };
   const resetBtn = document.getElementById('resetph');
@@ -331,8 +344,8 @@ async function result(id) {
   document.getElementById('next').onclick = () => player.step(1);
   document.getElementById('speed').onclick = (e) => {
     rate = rate === 1 ? 0.25 : 1;
-    e.currentTarget.textContent = rate === 1 ? '×1' : '×¼';
-    e.currentTarget.setAttribute('aria-label', rate === 1 ? 'Vitesse de lecture : normale' : 'Vitesse de lecture : ralenti');
+    e.currentTarget.textContent = rate === 1 ? 'Normal' : 'Lent';
+    e.currentTarget.setAttribute('aria-label', rate === 1 ? 'Vitesse de lecture : normale' : 'Vitesse de lecture : lente');
     if (!video.paused) player.play(rate);
   };
   scrub.oninput = () => player.seekTo((scrub.value / 1000) * video.duration);
@@ -346,7 +359,7 @@ async function reanalyze(a, patch = {}) {
   const [refs, history, eventModel] = await Promise.all([refsPromise, store.listAnalyses(), modelPromise]);
   const next = { club: a.club, view: a.view, speed: a.speed || 1, trackman: a.trackman || null, manual: a.manual || {}, ...patch };
   const r = analyzeSwing({ ...a.pose, speed: next.speed, view: next.view, club: next.club, leftHanded: a.leftHanded, trackman: next.trackman, refs, history: history.filter((h) => h.id !== a.id), eventModel, manual: next.manual });
-  Object.assign(a, { club: next.club, speed: next.speed, view: r.view, trackman: next.trackman, manual: next.manual, events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings });
+  Object.assign(a, { club: next.club, speed: next.speed, view: r.view, leftHanded: r.leftHanded, slowGuess: r.slowGuess, trackman: next.trackman, manual: next.manual, events: r.events, eventConfidence: r.eventConfidence, metrics: r.metrics, feedback: r.feedback, warnings: r.warnings });
   await store.saveAnalysis(a);
   return a;
 }
@@ -358,8 +371,9 @@ function coachHtml(a) {
   const f = a.feedback;
   const lowConf = a.eventConfidence < 0.6;
   const warn = a.warnings.length || lowConf ? `<div class="card warnings" role="note"><h3>À savoir sur cette analyse</h3>
-      ${lowConf ? '<p>Les phases du swing ont été repérées avec peu de certitude. Touche les boutons de phase sous la vidéo pour vérifier que les images correspondent.</p>' : ''}
-      ${a.warnings.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : '';
+      ${lowConf ? '<p>Les phases du swing ont été repérées avec peu de certitude. Touche les boutons de phase sous la vidéo pour vérifier, et recale-les si besoin (« Une phase tombe au mauvais moment ? »).</p>' : ''}
+      ${a.warnings.map((w) => `<p>${esc(w)}</p>`).join('')}
+      ${(a.slowGuess || 1) > 1 && (a.speed || 1) === 1 ? `<button class="btn secondary" data-speedfix="${a.slowGuess}">Relancer le calcul en Ralenti ×${a.slowGuess}</button>` : ''}</div>` : '';
   return `
     ${lowConf ? warn : ''}
     ${scoreHtml(a)}
@@ -395,20 +409,22 @@ function scoreHtml(a) {
   return `<section class="card score-card" aria-label="Score du swing">
     <div class="score-top">
       <div class="score-ring ${scoreClass(sc.global)}" role="img" aria-label="${sc.global == null ? 'Pas de score' : `Score ${sc.global} sur 100`}"><span>${sc.global ?? '–'}</span><small>/100</small></div>
-      <div><p class="eyebrow">Score du swing</p><p class="score-word">${sc.global == null ? 'Pas assez de mesures fiables' : scoreWord(sc.global)}</p>
-      <p class="small muted" style="margin:2px 0 0">Calculé sur ${sc.n} mesure${sc.n > 1 ? 's' : ''} de cette vue. Sert à suivre tes progrès, pas à te comparer à un pro.</p></div>
+      <div><p class="eyebrow">Score du swing${sc.tentative ? ' · indicatif' : ''}</p><p class="score-word">${sc.global == null ? 'Pas assez de mesures fiables' : sc.tentative ? `${scoreWord(sc.global)}, à confirmer` : scoreWord(sc.global)}</p>
+      <p class="small muted" style="margin:2px 0 0">Calculé sur ${sc.n} mesure${sc.n > 1 ? 's' : ''}${sc.est ? `, dont ${sc.est} avec un repère encore estimé` : ''}.${sc.missing.length ? ` Non mesuré sur cette vue : ${esc(sc.missing.join(', ').toLowerCase())}.` : ''} Sert à suivre tes progrès, pas à te comparer à un pro.</p></div>
     </div>
-    ${groups.map((g) => `<details class="score-row"><summary><span class="sr-label">${esc(g.label)}</span>
+    ${groups.map((g) => { const todo = g.items.filter((i) => i.status === 'warn' || i.status === 'bad').length; return `<details class="score-row"><summary><span class="sr-label">${esc(g.label)}${todo ? `<small class="sr-todo"> · ${todo} point${todo > 1 ? 's' : ''} à travailler</small>` : ''}</span>
         <span class="sr-bar" aria-hidden="true"><span class="${scoreClass(g.score)}" style="width:${g.score ?? 0}%"></span></span>
         <span class="sr-val">${g.score ?? '–'}</span></summary>
         <ul class="sr-items">${g.items.map((i) => `<li><span class="st ${st(i.status)}" aria-hidden="true"></span>${esc(i.label)} <span class="muted">· ${i.pts == null ? (i.status === 'low' ? 'peu fiable, non compté' : 'pas de repère, non compté') : `${i.pts} pts`}${i.heuristic ? ' · repère estimé' : ''}</span></li>`).join('')}
-        ${g.id === 'downswing' ? '<li class="muted">Le lag (angle entre l’avant-bras et le club) demande de suivre le club : pas encore mesuré.</li>' : ''}</ul></details>`).join('')}
+        ${g.id === 'downswing' ? '<li class="muted">Le lag (angle entre l’avant-bras et le club) demande de suivre le club : pas encore mesuré.</li>' : ''}</ul></details>`; }).join('')}
     <p class="small muted" style="margin:8px 0 0">Dans la plage = 100 pts, un peu hors plage = 60, hors plage = 25. Touche une phase pour le détail.</p>
   </section>`;
 }
 
 function metricsHtml(a) {
-  const byPhase = PHASES.map((p) => [p, a.metrics.filter((m) => m.phase === p.id)]).filter(([, ms]) => ms.length);
+  // Dans chaque phase : d'abord ce qui est à corriger, les mesures sans repère en dernier.
+  const ORDER = { bad: 0, warn: 1, ok: 2, low: 3, none: 4 };
+  const byPhase = PHASES.map((p) => [p, a.metrics.filter((m) => m.phase === p.id).sort((x, y) => (ORDER[x.status] ?? 5) - (ORDER[y.status] ?? 5))]).filter(([, ms]) => ms.length);
   if (!byPhase.length) return '<div class="empty">Aucune mesure disponible pour cette vidéo.</div>';
   return `
     <details class="card how">
@@ -508,7 +524,7 @@ function bindMore(a, blob) {
     a._annotated = out;
     const file = new File([out], `swing_${a.id}.${out.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: out.type });
     if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); st.textContent = 'Vidéo prête.'; } else {
-      const url = URL.createObjectURL(out); st.innerHTML = `<a href="${url}" download="${file.name}">Télécharger la vidéo annotée</a>`;
+      const url = objUrl(out); st.innerHTML = `<a href="${url}" download="${file.name}">Télécharger la vidéo annotée</a>`;
     }
   };
   let driveReady = false;
@@ -616,7 +632,7 @@ async function settings() {
     const data = (await store.listAnalyses()).map((a) => ({ ...a, _annotated: undefined }));
     const file = new File([JSON.stringify(data)], `analyses-swing-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' });
     if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); }
+    else { const a = document.createElement('a'); a.href = objUrl(file); a.download = file.name; a.click(); }
   };
   document.getElementById('imp').onchange = async (e) => {
     try {

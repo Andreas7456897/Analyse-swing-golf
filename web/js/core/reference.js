@@ -81,11 +81,15 @@ function rateHeuristic(value, h) {
   return { status: d <= h.span * 0.5 ? 'warn' : 'bad', z: d / h.span, side };
 }
 
+// Côté « sans danger » : dépasser la plage de ce côté n'est pas un défaut (bras plus tendu, mains plus en avant).
+const FINE_SIDE = { lead_arm_impact: 1, lead_arm_midback: 1, hands_ahead_impact: 1 };
+
 /** Ajoute ref + statut à chaque mesure, et la comparaison à la référence perso. */
 export function compare(metrics, refs, clubId, personal = null) {
   return metrics.map((m) => {
     const ref = (refs ? findReference(refs, m, clubId) : null) || heuristicReference(m, clubId);
-    const r = m.lowConfidence ? { status: 'low', z: 0, side: 0 } : ref?.heuristic ? rateHeuristic(m.value, ref) : rate(m.value, ref);
+    let r = m.lowConfidence ? { status: 'low', z: 0, side: 0 } : ref?.heuristic ? rateHeuristic(m.value, ref) : rate(m.value, ref);
+    if ((r.status === 'warn' || r.status === 'bad') && r.side === FINE_SIDE[m.id]) r = { status: 'ok', z: 0, side: r.side, beyond: true };
     const p = personal?.[m.id];
     return { ...m, refRange: ref, ...r, personal: p ?? null, deltaPersonal: p ? m.value - p.p50 : null };
   });

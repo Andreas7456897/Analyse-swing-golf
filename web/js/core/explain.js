@@ -188,7 +188,7 @@ export function explainMetric(m) {
       ? (r.lo != null && r.hi != null ? `entre ${f(r.lo, m.decimals)} et ${f(r.hi, m.decimals)}` : r.lo != null ? `au-dessus de ${f(r.lo, m.decimals)}` : `en dessous de ${f(r.hi, m.decimals)}`)
       : `entre ${f(r.p10, m.decimals)} et ${f(r.p90, m.decimals)}`;
     const who = r.heuristic ? 'La zone visée (repère estimé, à confirmer)' : 'Chez les joueurs de référence, c’est';
-    if (m.status === 'ok') verdict = `Tu es à ${val}. ${who} ${zone} : c’est bon.`;
+    if (m.status === 'ok') verdict = m.beyond ? `Tu es à ${val}. ${who} ${zone} : tu dépasses, mais du bon côté, ce n’est pas un défaut.` : `Tu es à ${val}. ${who} ${zone} : c’est bon.`;
     else {
       const side = m.side < 0 ? 'low' : 'high';
       verdict = `Tu es à ${val}. ${who} ${zone}. ${e[side] || ''}`.trim();

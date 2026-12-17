@@ -10,8 +10,8 @@ import { predict, decode } from './event-model.js';
 
 export const PHASES = [
   { id: 'address', label: 'Adresse' },
-  { id: 'toeup', label: 'Takeaway' },
-  { id: 'midback', label: 'Mi-backswing' },
+  { id: 'toeup', label: 'Départ' },
+  { id: 'midback', label: 'Mi-montée' },
   { id: 'top', label: 'Sommet' },
   { id: 'middown', label: 'Mi-descente' },
   { id: 'impact', label: 'Impact' },
@@ -58,8 +58,10 @@ function plausibility(ev, fps) {
   if (down < 0.12 || down > 0.8) { confidence -= 0.3; warnings.push(`Descente inhabituelle (${down.toFixed(2)} s).`); }
   // Une descente de pro dure 0,25–0,35 s ; au-delà de 0,5 s, la vidéo est très probablement ralentie.
   const slowMotion = down > 0.5;
-  if (slowMotion) warnings.push('Vidéo ralentie probable : le tempo n’est pas utilisé. Si tu as filmé au ralenti, choisis « Ralenti ×4 » ou « ×8 » (Corriger l’analyse) pour le retrouver.');
-  return { confidence: Math.max(0, confidence), warnings, slowMotion };
+  // Facteur de ralenti probable (descente réelle d'environ 0,3 s) : 2, 4 ou 8.
+  const guess = [2, 4, 8].reduce((b, k) => (Math.abs(Math.log(down / 0.3 / k)) < Math.abs(Math.log(down / 0.3 / b)) ? k : b), 2);
+  if (slowMotion) warnings.push(`Vidéo ralentie probable (sans doute ×${guess}) : le tempo n’est pas utilisé. Choisis « Ralenti ×${guess} » pour le retrouver.`);
+  return { confidence: Math.max(0, confidence), warnings, slowMotion, slowGuess: slowMotion ? guess : 1 };
 }
 
 function heuristicEvents(frames, fps) {
@@ -73,7 +75,7 @@ function heuristicEvents(frames, fps) {
 
   // Échelle : taille du corps (nez → chevilles) à la première image.
   const f0 = frames[0];
-  const bodyH = Math.abs(mid(f0[LM.lAnkle], f0[LM.rAnkle]).y - f0[LM.nose].y) || 1;
+  const bodyH = median(frames.filter((_, i) => i % 5 === 0).map((f) => Math.abs(mid(f[LM.lAnkle], f[LM.rAnkle]).y - f[LM.nose].y))) || Math.abs(mid(f0[LM.lAnkle], f0[LM.rAnkle]).y - f0[LM.nose].y) || 1;
 
   // 1. Pic de vitesse des mains = descente, juste avant l'impact. On ne retient que les mains
   //    qui descendent : la traversée (mains qui remontent vite) peut aller aussi vite.
@@ -156,8 +158,20 @@ function heuristicEvents(frames, fps) {
   // 5. Finish = mains hautes et immobiles après l'impact.
   const after = Math.min(n - 1, impact + Math.round(3 * fps * S));
   const highest = argMin(hy, impact, after);
-  let finish = highest;
-  while (finish < after && speed[finish] > calm) finish++;
+  // Premier instant où les mains arrivent (presque) à leur point le plus haut : au finish tenu,
+  // elles restent ensuite sur un plateau où le bruit déplacerait le maximum.
+  // Finish = premier instant où les mains sont au-dessus des épaules et ralentissent nettement ;
+  // sinon, le point le plus haut atteint.
+  let finish = -1;
+  for (let j = impact + 1; j <= after; j++) {
+    const shY = (frames[j][LM.lShoulder].y + frames[j][LM.rShoulder].y) / 2;
+    if (hy[j] < shY && sspeed[j] < 2 * calm) { finish = j; break; }
+  }
+  if (finish < 0) {
+    finish = highest;
+    const capF = Math.min(after, finish + Math.round(0.5 * fps * S));
+    while (finish < capF && speed[finish] > calm) finish++;
+  }
   if (finish >= n - 1) warnings.push('Le finish semble coupé en fin de vidéo.');
 
   const at = (a, b, r) => Math.min(b - 1, Math.max(a + 1, Math.round(a + (b - a) * r)));
@@ -170,7 +184,7 @@ function heuristicEvents(frames, fps) {
   };
 
   const check = plausibility(ev, fps);
-  return { frames: ev, confidence: check.confidence, slowMotion: check.slowMotion, warnings: [...warnings, ...check.warnings], method: 'heuristic', debug: { peak, peakSpeed, bodyH } };
+  return { frames: ev, confidence: check.confidence, slowMotion: check.slowMotion, slowGuess: check.slowGuess, warnings: [...warnings, ...check.warnings], method: 'heuristic', debug: { peak, peakSpeed, bodyH } };
 }
 
 /**
@@ -192,7 +206,7 @@ export function applyManualEvents(auto, manual, fps) {
   if (bad > 0) return { error: `« ${PHASES[bad].label} » doit venir après « ${PHASES[bad - 1].label} ».` };
   const check = plausibility(ev, fps);
   // L'utilisateur a vérifié les phases : la confiance est pleine, seules les alertes de durée restent.
-  return { frames: ev, confidence: 1, slowMotion: check.slowMotion, warnings: check.warnings.filter((w) => !w.startsWith('Ordre')), method: 'manual' };
+  return { frames: ev, confidence: 1, slowMotion: check.slowMotion, slowGuess: check.slowGuess, warnings: check.warnings.filter((w) => !w.startsWith('Ordre')), method: 'manual' };
 }
 
 /** Tempo = durée backswing / durée descente (ratio, sans unité). */

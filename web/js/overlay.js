@@ -32,7 +32,8 @@ export class AnnotatedPlayer {
     video.addEventListener('seeking', () => { this.mediaTime = null; });
     video.addEventListener('seeked', () => this.draw());
     if (video.requestVideoFrameCallback) {
-      const tick = (now, meta) => { this.mediaTime = meta.mediaTime; if (video.paused) this.draw(); video.requestVideoFrameCallback(tick); };
+      // La boucle s'arrête d'elle-même quand le lecteur quitte la page.
+      const tick = (now, meta) => { if (!video.isConnected) return; this.mediaTime = meta.mediaTime; if (video.paused) this.draw(); video.requestVideoFrameCallback(tick); };
       video.requestVideoFrameCallback(tick);
     }
   }

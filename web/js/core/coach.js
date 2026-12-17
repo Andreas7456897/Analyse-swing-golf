@@ -4,6 +4,11 @@
 // soit sur un seuil heuristique v0 explicitement marqué comme tel, à calibrer avec tes swings.
 // On remonte à la cause la plus en amont : un défaut à l'adresse passe avant un défaut à l'impact.
 
+import { explainMetric } from './explain.js';
+
+// Mesures déjà couvertes par une règle dédiée ci-dessous.
+const COVERED = new Set(['tempo', 'stance_ratio', 'hip_sway_top', 'head_move_top', 'hands_ahead_impact', 'finish_balance', 'lead_arm_midback', 'spine_angle_address', 'hip_toward_ball_impact', 'spine_angle_change_impact', 'hand_path_downswing', 'head_height_impact']);
+
 const PHASE_WEIGHT = { address: 1.3, top: 1.15, midback: 1.15, middown: 1.1, impact: 1.0, finish: 0.8 };
 
 const byId = (ms) => Object.fromEntries(ms.map((m) => [m.id, m]));
@@ -206,17 +211,28 @@ export function coach(metrics, ctx) {
       found.push({ id: r.id, phase: r.phase, ...res, score: res.severity * (PHASE_WEIGHT[r.phase] || 1) });
     }
   }
+  // Toute autre mesure hors de sa plage de référence (sourcée) a aussi son conseil, tiré de sa fiche :
+  // le score et le coach parlent ainsi des mêmes choses.
+  for (const m of metrics) {
+    if (COVERED.has(m.id) || !m.refRange || m.refRange.heuristic || (m.status !== 'bad' && m.status !== 'warn')) continue;
+    const x = explainMetric(m);
+    if (!x.tip) continue;
+    const severity = sev(m) * 0.6;
+    found.push({ id: `gen_${m.id}`, phase: m.phase, severity, score: severity * (PHASE_WEIGHT[m.phase] || 1),
+      title: `${m.label} : ${m.status === 'bad' ? 'hors de la plage de référence' : 'un peu hors de la plage'}`, why: x.verdict, drill: x.tip });
+  }
   found.sort((a, b) => b.score - a.score);
   const priorities = found.slice(0, 3);
 
   const strengths = metrics
     .filter((m) => m.status === 'ok')
     .slice(0, 3)
-    .map((m) => `${m.label} : ${fmt(m)}, ${m.refRange?.heuristic ? 'dans la zone visée' : 'dans la plage de référence'}.`);
+    .map((m) => `${m.label} : ${m.refRange?.heuristic ? 'dans la zone visée' : 'comme les joueurs de référence'} ✓`);
 
   const notes = trackmanNotes(ctx.trackman, ctx.clubGroup, ctx.leftHanded);
   let summary;
   if (!priorities.length) summary = 'Aucun défaut majeur détecté sur les mesures disponibles. Continue à filmer pour construire ta référence perso.';
+  else if (priorities[0].heuristic) summary = `Piste n°1 : ${priorities[0].title.toLowerCase()}. Le repère utilisé est encore estimé : vérifie sur la vidéo que tu le vois aussi, puis travaille-le en premier.`;
   else summary = `Priorité n°1 : ${priorities[0].title.toLowerCase()}. On travaille ça d'abord, le reste suit souvent.`;
   return { priorities, strengths, notes, summary };
 }

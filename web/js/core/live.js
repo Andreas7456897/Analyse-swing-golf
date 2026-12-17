@@ -29,8 +29,10 @@ export function liveChecks(frames, ev, view, W = 1, Hh = 1) {
   const end = Math.min(n - 1, ev.impact);
   if (view === 'face') {
     const shW = Math.abs(P(a, 11, W, Hh).x - P(a, 12, W, Hh).x) || 1;
-    const t = frames[ev.top];
-    const tdir = t && mid(P(t, 15, W, Hh), P(t, 16, W, Hh)).x - A.hands.x > 0 ? -1 : 1; // sens de la cible
+    const dxs = [];
+    for (let i = ev.address + 1; i <= ev.top; i++) if (frames[i]) dxs.push(mid(P(frames[i], 15, W, Hh), P(frames[i], 16, W, Hh)).x - A.hands.x);
+    dxs.sort((p, q) => p - q);
+    const tdir = (dxs[dxs.length >> 1] ?? 0) > 0 ? -1 : 1; // sens de la cible (médiane sur la montée)
     for (let i = ev.address; i <= end; i++) {
       const f = frames[i]; if (!f) continue;
       const head = ((P(f, 0, W, Hh).x - A.head.x) * tdir / shW) * 100;
@@ -38,7 +40,8 @@ export function liveChecks(frames, ev, view, W = 1, Hh = 1) {
       const backswing = i <= ev.top;
       out[i].head = band(head, H('face:head_move_top'));
       // Le bassin ne doit pas glisser vers l'arrière à la montée ; en descente il avance, c'est normal.
-      out[i].hip = backswing ? band(hip, H('face:hip_sway_top')) : band(hip, H('face:hip_sway_top'), { lo: -12 });
+      // Le bassin ne doit pas glisser vers l'arrière à la montée ; en descente il avance vers la cible.
+      out[i].hip = backswing ? band(hip, H('face:hip_sway_top')) : band(hip, H('face:hip_sway_top'), { lo: 0 });
     }
   } else {
     const torso = Math.hypot(A.sh.x - A.hip.x, A.sh.y - A.hip.y) || 1;
@@ -51,7 +54,8 @@ export function liveChecks(frames, ev, view, W = 1, Hh = 1) {
       const hip = mid(P(f, 23, W, Hh), P(f, 24, W, Hh)), sh = mid(P(f, 11, W, Hh), P(f, 12, W, Hh));
       out[i].head = band(((A.head.y - P(f, 0, W, Hh).y) / bodyH) * 100, H('dtl:head_height_impact'));
       out[i].spine = band(bend(hip, sh) - bend0, H('dtl:spine_angle_change_impact'));
-      if (i >= ev.top) out[i].hip = band(((P(f, 24, W, Hh).x - A.rh.x) * bdir / torso) * 100, H('dtl:hip_toward_ball_impact'));
+      // Bassin (milieu des hanches, indépendant de l'étiquetage gauche/droite) vers la balle.
+      if (i >= ev.top) out[i].hip = band(((hip.x - A.hip.x) * bdir / torso) * 100, H('dtl:hip_toward_ball_impact'));
     }
     // Chemin des mains en descente comparé à la montée, à la même hauteur.
     const up = [];
